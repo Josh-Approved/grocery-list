@@ -27,7 +27,7 @@ type Props = {
   right?: React.ReactNode;
   /** Ref to the title element — a newly-presented surface (e.g. a drill-down
    *  pane) passes this so it can move screen-reader focus to its top. */
-  titleRef?: React.Ref<Text>;
+  titleRef?: React.Ref<React.ComponentRef<typeof Text>>;
 };
 
 export function ScreenHeader({ title, onBack, right, titleRef }: Props) {

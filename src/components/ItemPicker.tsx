@@ -133,7 +133,7 @@ export default function ItemPicker({
   const s = makeStyles(c);
   const menu = useActionMenu();
   const prompt = usePrompt();
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [query, setQuery] = useState('');
   const [showAllUsuals, setShowAllUsuals] = useState(false);
 

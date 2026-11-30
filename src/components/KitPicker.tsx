@@ -153,7 +153,7 @@ export default function KitPicker({ listId }: Props) {
         ItemSeparatorComponent={() => <View style={s.sep} />}
         contentContainerStyle={data.length === 0 ? s.emptyWrap : s.listContent}
         ListHeaderComponent={
-          data.length > 0 ? <Text style={s.hint}>{t('kits.pickHint')}</Text> : null
+          data.length > 0 ? <Text style={s.hint}>{t('kits.pickHint')}</Text> : undefined
         }
         ListEmptyComponent={
           <View style={s.empty}>

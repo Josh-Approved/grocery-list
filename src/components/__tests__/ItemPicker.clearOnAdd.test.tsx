@@ -11,9 +11,8 @@
  */
 
 import React from 'react';
-import { TextInput } from 'react-native';
+import { render, fireEvent, screen } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import TestRenderer, { act } from 'react-test-renderer';
 import ItemPicker from '../ItemPicker';
 
 const METRICS = {
@@ -38,55 +37,42 @@ jest.mock('../../store/db', () => ({
   setAppSetting: jest.fn(async () => {}),
 }));
 
-function render(onAdd: (name: string) => void) {
-  let tree!: TestRenderer.ReactTestRenderer;
-  act(() => {
-    tree = TestRenderer.create(
-      <SafeAreaProvider initialMetrics={METRICS}>
-        <ItemPicker
-          activeNames={new Set()}
-          onAdd={onAdd}
-          targetName="Weekly shop"
-          onClose={() => {}}
-          presentLabel="On list"
-          presentA11y={(name) => `${name} on list`}
-          addHint="Adds it to your list."
-        />
-      </SafeAreaProvider>
-    );
-  });
-  return tree;
+async function renderPicker(onAdd: (name: string) => void) {
+  await render(
+    <SafeAreaProvider initialMetrics={METRICS}>
+      <ItemPicker
+        activeNames={new Set()}
+        onAdd={onAdd}
+        targetName="Weekly shop"
+        onClose={() => {}}
+        presentLabel="On list"
+        presentA11y={(name) => `${name} on list`}
+        addHint="Adds it to your list."
+      />
+    </SafeAreaProvider>
+  );
 }
 
-const input = (tree: TestRenderer.ReactTestRenderer) => tree.root.findByType(TextInput);
+const searchBox = () => screen.getByLabelText('Search or add an item');
 
 // Fake timers so the mount-focus timeout and the Snackbar auto-dismiss can't
-// fire after the test finishes (which crashes react-test-renderer's teardown).
+// fire after the test finishes (which crashes the renderer's teardown).
 beforeEach(() => jest.useFakeTimers());
 afterEach(() => jest.useRealTimers());
 
-test('tapping a suggestion adds the item and clears the search box', () => {
+test('tapping a suggestion adds the item and clears the search box', async () => {
   const onAdd = jest.fn();
-  const tree = render(onAdd);
+  await renderPicker(onAdd);
 
   // Type a partial term that surfaces a built-in seed suggestion.
-  act(() => input(tree).props.onChangeText('app'));
-  expect(input(tree).props.value).toBe('app');
+  await fireEvent.changeText(searchBox(), 'app');
+  expect(searchBox().props.value).toBe('app');
 
-  // Find the "apple" suggestion row (its add button carries a11y "Add apple").
-  const addApple = tree.root.findAll(
-    (el) =>
-      el.props.accessibilityRole === 'button' &&
-      el.props.accessibilityLabel === 'apple'
-  );
-  expect(addApple.length).toBeGreaterThan(0);
-
-  act(() => addApple[0].props.onPress());
+  // Tap the "apple" suggestion row (its add button is named "apple").
+  await fireEvent.press(screen.getByRole('button', { name: 'apple' }));
 
   // The item was added...
   expect(onAdd).toHaveBeenCalledWith('apple', expect.anything());
   // ...and the box is now empty, ready for the next add or a clean exit.
-  expect(input(tree).props.value).toBe('');
-
-  act(() => tree.unmount());
+  expect(searchBox().props.value).toBe('');
 });

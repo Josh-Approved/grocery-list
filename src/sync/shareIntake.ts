@@ -60,7 +60,7 @@ export function useShareLinkIntake({ ready, join, open }: ShareIntakeOptions): v
   // Phase 1: catch every link from mount on, before anything is ready.
   useEffect(() => {
     let alive = true;
-    const receive = (url: string | null) => {
+    const receive = (url: string | null | undefined) => {
       const secret = url ? parseShareLink(url) : null;
       if (!secret || !alive) return;
       pending.current.push(secret);
