@@ -1,0 +1,65 @@
+{
+  "$comment": "Store preview video settings for demo-capture.mjs --preview (factory). Times are OUTPUT seconds (after trim + speed). Captions: benefit wording, sentence case, 8 words max, no price/promo words, light mode. `stores.<key>` overrides the top level per surface. First cut 2026-12-05; re-tune from a --keep-intermediate run if the timing drifts. iOS trims tuned 2026-12-06 against qa/captures/.preview-ios/raw.mp4 (hero list on screen from ~12.6 s raw, Share screen ends ~42.5 s).",
+  "speed": 1.1,
+  "settle": 3.0,
+  "poster": 2.0,
+  "captions": [
+    {
+      "from": 0.2,
+      "to": 5.6,
+      "text": "A grocery list, sorted into aisles."
+    },
+    {
+      "from": 6.1,
+      "to": 13.7,
+      "text": "Add from your usuals, or just type."
+    },
+    {
+      "from": 14.1,
+      "to": 18.9,
+      "text": "New items find their aisle on their own."
+    },
+    {
+      "from": 19.6,
+      "to": 26.8,
+      "text": "Share by link. Nobody signs up."
+    }
+  ],
+  "stores": {
+    "ios": {
+      "trimStart": 12.9,
+      "trimEnd": 42.6
+    },
+    "ipad": {
+      "trimStart": 18.8,
+      "trimEnd": 50.0,
+      "captions": [
+        {
+          "from": 0.2,
+          "to": 4.8,
+          "text": "A grocery list, sorted into aisles."
+        },
+        {
+          "from": 5.1,
+          "to": 9.6,
+          "text": "Cross things off as you shop."
+        },
+        {
+          "from": 10.1,
+          "to": 17.5,
+          "text": "Add from your usuals, or just type."
+        },
+        {
+          "from": 18.1,
+          "to": 22.6,
+          "text": "New items find their aisle on their own."
+        },
+        {
+          "from": 23.2,
+          "to": 28.2,
+          "text": "Share by link. Nobody signs up."
+        }
+      ]
+    }
+  }
+}

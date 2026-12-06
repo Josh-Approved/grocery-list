@@ -1,0 +1,51 @@
+{
+  "generatedBy": "demo-capture.mjs --preview",
+  "app": "grocery-list",
+  "store": "ios",
+  "shelf": "iPhone 6.9\"/6.7\"/6.5\" (Dynamic Island, large)",
+  "previewType": "IPHONE_67",
+  "w": 886,
+  "h": 1920,
+  "fps": 30,
+  "duration": 27.033333,
+  "bytes": 2453813,
+  "poster": {
+    "seconds": 2,
+    "timeCode": "00:00:02:00",
+    "file": "preview.poster.png"
+  },
+  "captions": [
+    {
+      "from": 0.2,
+      "to": 5.6,
+      "text": "A grocery list, sorted into aisles."
+    },
+    {
+      "from": 6.1,
+      "to": 13.7,
+      "text": "Add from your usuals, or just type."
+    },
+    {
+      "from": 14.1,
+      "to": 18.9,
+      "text": "New items find their aisle on their own."
+    },
+    {
+      "from": 19.6,
+      "to": 26.8,
+      "text": "Share by link. Nobody signs up."
+    }
+  ],
+  "speed": 1.1,
+  "trimStart": 12.9,
+  "trimEnd": 42.6,
+  "captionBand": {
+    "x": 0,
+    "y": 404,
+    "w": 886,
+    "h": 114,
+    "size": 44,
+    "budget": 762
+  },
+  "spec": "developer.apple.com/help/app-store-connect/reference/app-preview-specifications (2026-10-17)"
+}

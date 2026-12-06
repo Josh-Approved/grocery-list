@@ -5,87 +5,309 @@
   "diagnosticLaunchShot": true,
   "settleMs": 8000,
   "steps": [
-    { "waitFor": "@home-title", "timeout": 30000 },
-    { "waitFor": "@weekly-list", "timeout": 15000 },
-    { "screenshot": "home" },
-
-    { "tap": "@weekly-list" },
-    { "waitFor": "@first-item", "timeout": 10000 },
-    { "screenshot": "list" },
-
-    { "assertNot": "@added-item" },
-    { "tap": "@add-input" },
-    { "waitFor": "@add-search", "timeout": 10000 },
-    { "wait": 1000 },
-    { "screenshot": "picker" },
-    { "tap": "@add-search" },
-    { "type": "Avocado" },
-    { "screenshot": "autocomplete" },
-    { "pressKey": "Enter" },
-    { "tap": "@sheet-tab-kits" },
-    { "waitFor": "@kit-row", "timeout": 10000 },
-    { "wait": 1500 },
-    { "screenshot": "kits" },
-    { "wait": 1500 },
-    { "tap": "@sheet-done" },
-    { "assert": "@added-item" },
-
-    { "tap": "@share-open" },
-    { "waitFor": "@share-lead", "timeout": 10000 },
-    { "screenshot": "share" }
+    {
+      "waitFor": "@home-title",
+      "timeout": 30000
+    },
+    {
+      "waitFor": "@weekly-list",
+      "timeout": 15000
+    },
+    {
+      "screenshot": "home"
+    },
+    {
+      "tap": "@weekly-list"
+    },
+    {
+      "waitFor": "@first-item",
+      "timeout": 10000
+    },
+    {
+      "screenshot": "list"
+    },
+    {
+      "assertNot": "@added-item"
+    },
+    {
+      "tap": "@add-input"
+    },
+    {
+      "waitFor": "@add-search",
+      "timeout": 10000
+    },
+    {
+      "wait": 1000
+    },
+    {
+      "screenshot": "picker"
+    },
+    {
+      "tap": "@add-search"
+    },
+    {
+      "type": "Avocado"
+    },
+    {
+      "screenshot": "autocomplete"
+    },
+    {
+      "pressKey": "Enter"
+    },
+    {
+      "tap": "@sheet-tab-kits"
+    },
+    {
+      "waitFor": "@kit-row",
+      "timeout": 10000
+    },
+    {
+      "wait": 1500
+    },
+    {
+      "screenshot": "kits"
+    },
+    {
+      "wait": 1500
+    },
+    {
+      "tap": "@sheet-done"
+    },
+    {
+      "assert": "@added-item"
+    },
+    {
+      "tap": "@share-open"
+    },
+    {
+      "waitFor": "@share-lead",
+      "timeout": 10000
+    },
+    {
+      "screenshot": "share"
+    }
   ],
   "survival": {
     "$comment": "T4 chaos net — state-survival subflow (compiles to qa/flows/state-survival.yaml, run in the full profile + nightly, NOT per-PR). Core mutating action = add an item; then REAL process death (killApp on Android, stopApp on iOS); then relaunch keeping state and re-open the list. The intent oracle: the item added before the kill is still on the list after it — the 'app killed mid-write' regime Josh reported. Reuses @added-item (Avocado); the leading assertNot proves it wasn't there to begin with, so the post-kill assert can only pass if the write persisted through the kill.",
     "steps": [
-      { "waitFor": "@home-title", "timeout": 30000 },
-      { "waitFor": "@weekly-list", "timeout": 15000 },
-      { "tap": "@weekly-list" },
-      { "waitFor": "@first-item", "timeout": 10000 },
-      { "assertNot": "@added-item" },
-      { "tap": "@add-input" },
-      { "waitFor": "@add-search", "timeout": 10000 },
-      { "tap": "@add-search" },
-      { "type": "Avocado" },
-      { "pressKey": "Enter" },
-      { "tap": "@sheet-done" },
-      { "assert": "@added-item" },
-      { "wait": 1500 },
-      { "killApp": true },
-      { "relaunch": true },
-      { "waitFor": "@home-title", "timeout": 30000 },
-      { "tap": "@weekly-list" },
-      { "waitFor": "@first-item", "timeout": 10000 },
-      { "assert": "@added-item" }
+      {
+        "waitFor": "@home-title",
+        "timeout": 30000
+      },
+      {
+        "waitFor": "@weekly-list",
+        "timeout": 15000
+      },
+      {
+        "tap": "@weekly-list"
+      },
+      {
+        "waitFor": "@first-item",
+        "timeout": 10000
+      },
+      {
+        "assertNot": "@added-item"
+      },
+      {
+        "tap": "@add-input"
+      },
+      {
+        "waitFor": "@add-search",
+        "timeout": 10000
+      },
+      {
+        "tap": "@add-search"
+      },
+      {
+        "type": "Avocado"
+      },
+      {
+        "pressKey": "Enter"
+      },
+      {
+        "tap": "@sheet-done"
+      },
+      {
+        "assert": "@added-item"
+      },
+      {
+        "wait": 1500
+      },
+      {
+        "killApp": true
+      },
+      {
+        "relaunch": true
+      },
+      {
+        "waitFor": "@home-title",
+        "timeout": 30000
+      },
+      {
+        "tap": "@weekly-list"
+      },
+      {
+        "waitFor": "@first-item",
+        "timeout": 10000
+      },
+      {
+        "assert": "@added-item"
+      }
     ]
   },
   "upgrade": {
     "$comment": "T4 chaos net — upgrade/migration subflow (compiles to qa/flows/upgrade-write.yaml + upgrade-assert.yaml; run by scripts/qa/upgrade-test.mjs, full profile + nightly, NOT per-PR). The migration bug class Josh hits: install a HEAD build over months-old data and lose it. `write` runs on the LAST-RELEASED binary (fresh install -> QA seed + add Avocado, a datum NOT in the seed); the harness then installs HEAD OVER it (no uninstall) and runs `assert`, which re-opens the list and proves BOTH a seeded item (Bananas) AND the written item (Avocado) survived the upgrade. If HEAD reads the persisted store differently than the released build wrote it, Avocado is gone and the assert fails.",
     "write": {
       "steps": [
-        { "waitFor": "@home-title", "timeout": 30000 },
-        { "waitFor": "@weekly-list", "timeout": 15000 },
-        { "tap": "@weekly-list" },
-        { "waitFor": "@first-item", "timeout": 10000 },
-        { "assertNot": "@added-item" },
-        { "tap": "@add-input" },
-        { "waitFor": "@add-search", "timeout": 10000 },
-        { "tap": "@add-search" },
-        { "type": "Avocado" },
-        { "pressKey": "Enter" },
-        { "tap": "@sheet-done" },
-        { "assert": "@added-item" },
-        { "wait": 2000 }
+        {
+          "waitFor": "@home-title",
+          "timeout": 30000
+        },
+        {
+          "waitFor": "@weekly-list",
+          "timeout": 15000
+        },
+        {
+          "tap": "@weekly-list"
+        },
+        {
+          "waitFor": "@first-item",
+          "timeout": 10000
+        },
+        {
+          "assertNot": "@added-item"
+        },
+        {
+          "tap": "@add-input"
+        },
+        {
+          "waitFor": "@add-search",
+          "timeout": 10000
+        },
+        {
+          "tap": "@add-search"
+        },
+        {
+          "type": "Avocado"
+        },
+        {
+          "pressKey": "Enter"
+        },
+        {
+          "tap": "@sheet-done"
+        },
+        {
+          "assert": "@added-item"
+        },
+        {
+          "wait": 2000
+        }
       ]
     },
     "assert": {
       "steps": [
-        { "waitFor": "@home-title", "timeout": 30000 },
-        { "waitFor": "@weekly-list", "timeout": 15000 },
-        { "tap": "@weekly-list" },
-        { "waitFor": "@first-item", "timeout": 10000 },
-        { "assert": "@first-item" },
-        { "assert": "@added-item" }
+        {
+          "waitFor": "@home-title",
+          "timeout": 30000
+        },
+        {
+          "waitFor": "@weekly-list",
+          "timeout": 15000
+        },
+        {
+          "tap": "@weekly-list"
+        },
+        {
+          "waitFor": "@first-item",
+          "timeout": 10000
+        },
+        {
+          "assert": "@first-item"
+        },
+        {
+          "assert": "@added-item"
+        }
       ]
     }
+  },
+  "preview": {
+    "$comment": "STORE PREVIEW VIDEO journey (2026-12-05), compiled by the factory's demo-capture.mjs --preview into qa/flows/preview.yaml. Human-paced: the `hold` steps are true pauses (what the viewer sees); `wait` would return at once on a still screen. Opens on the hero (the seeded Weekly shop list, sorted into aisles), crosses an item off, adds two items that land in their aisles on their own, then opens the Share screen (link + QR, no sign-up). One phone only: App Store previews must be screen captures of the app itself (rule 2.3.4) and may not show another platform's device (2.3.10). Captions and the poster second live in qa/previews.config.json.",
+    "clearState": true,
+    "steps": [
+      {
+        "waitFor": "@home-title",
+        "timeout": 30000
+      },
+      {
+        "waitFor": "@weekly-list",
+        "timeout": 15000
+      },
+      {
+        "hold": 800
+      },
+      {
+        "tap": "@weekly-list"
+      },
+      {
+        "waitFor": "@first-item",
+        "timeout": 10000
+      },
+      {
+        "hold": 4200
+      },
+      {
+        "tap": "@preview-check"
+      },
+      {
+        "hold": 3200
+      },
+      {
+        "tap": "@add-input"
+      },
+      {
+        "waitFor": "@add-search",
+        "timeout": 10000
+      },
+      {
+        "tap": "@add-search"
+      },
+      {
+        "type": "Avocado"
+      },
+      {
+        "pressKey": "Enter"
+      },
+      {
+        "hold": 1300
+      },
+      {
+        "type": "Oat milk"
+      },
+      {
+        "pressKey": "Enter"
+      },
+      {
+        "hold": 1300
+      },
+      {
+        "tap": "@sheet-done"
+      },
+      {
+        "assert": "@added-item"
+      },
+      {
+        "hold": 3400
+      },
+      {
+        "tap": "@share-open"
+      },
+      {
+        "waitFor": "@share-lead",
+        "timeout": 10000
+      },
+      {
+        "hold": 5000
+      }
+    ]
   }
 }

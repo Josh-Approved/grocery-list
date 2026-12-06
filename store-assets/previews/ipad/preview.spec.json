@@ -1,0 +1,56 @@
+{
+  "generatedBy": "demo-capture.mjs --preview",
+  "app": "grocery-list",
+  "store": "ipad",
+  "shelf": "iPad 13\"",
+  "previewType": "IPAD_PRO_3GEN_129",
+  "w": 1200,
+  "h": 1600,
+  "fps": 30,
+  "duration": 28.4,
+  "bytes": 2105376,
+  "poster": {
+    "seconds": 2,
+    "timeCode": "00:00:02:00",
+    "file": "preview.poster.png"
+  },
+  "captions": [
+    {
+      "from": 0.2,
+      "to": 4.8,
+      "text": "A grocery list, sorted into aisles."
+    },
+    {
+      "from": 5.1,
+      "to": 9.6,
+      "text": "Cross things off as you shop."
+    },
+    {
+      "from": 10.1,
+      "to": 17.5,
+      "text": "Add from your usuals, or just type."
+    },
+    {
+      "from": 18.1,
+      "to": 22.6,
+      "text": "New items find their aisle on their own."
+    },
+    {
+      "from": 23.2,
+      "to": 28.2,
+      "text": "Share by link. Nobody signs up."
+    }
+  ],
+  "speed": 1.1,
+  "trimStart": 18.8,
+  "trimEnd": 50,
+  "captionBand": {
+    "x": 0,
+    "y": 290,
+    "w": 1200,
+    "h": 124,
+    "size": 48,
+    "budget": 1032
+  },
+  "spec": "developer.apple.com/help/app-store-connect/reference/app-preview-specifications (2026-10-17)"
+}
