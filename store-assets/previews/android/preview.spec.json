@@ -1,0 +1,68 @@
+{
+  "generatedBy": "demo-capture.mjs --preview",
+  "app": "grocery-list",
+  "store": "android",
+  "shelf": "YouTube (Google Play promo video link)",
+  "previewType": null,
+  "w": 1920,
+  "h": 1080,
+  "fps": 30,
+  "duration": 28.633333,
+  "bytes": 2254528,
+  "poster": {
+    "seconds": 2,
+    "timeCode": "00:00:02:00",
+    "file": "preview.poster.png"
+  },
+  "captions": [
+    {
+      "from": 0.2,
+      "to": 4,
+      "text": "A grocery list, sorted into aisles."
+    },
+    {
+      "from": 4.3,
+      "to": 7.4,
+      "text": "Cross things off as you shop."
+    },
+    {
+      "from": 7.9,
+      "to": 17.5,
+      "text": "Add from your usuals, or just type."
+    },
+    {
+      "from": 18.2,
+      "to": 23,
+      "text": "New items find their aisle on their own."
+    },
+    {
+      "from": 23.9,
+      "to": 28.4,
+      "text": "Share by link. Nobody signs up."
+    }
+  ],
+  "speed": 1.3,
+  "trimStart": 0,
+  "trimEnd": 37.2,
+  "landscape": {
+    "deviceRect": {
+      "x": 1048,
+      "y": 56,
+      "w": 440,
+      "h": 968,
+      "r": 37
+    },
+    "hole": {
+      "x": 1052,
+      "y": 60,
+      "w": 432,
+      "h": 960,
+      "r": 32
+    },
+    "captionRegion": {
+      "x": 116,
+      "w": 856
+    }
+  },
+  "spec": "developer.apple.com/help/app-store-connect/reference/app-preview-specifications (2026-10-17)"
+}
