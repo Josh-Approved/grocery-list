@@ -12,9 +12,20 @@
  *   import { buildListProperty } from '../../qa/intent-fuzz/models/list.model';
  *   replayRegressions({ models: { list: buildListProperty } });
  *
- * Each model exports a `buildProperty()` that returns the SAME
+ * Each model exports a `buildProperty(replayPath?)` that returns the SAME
  * `fc.property(fc.commands(...))` the live fuzzer runs — so a fixture is
  * replayed against the real store, not a snapshot.
+ *
+ * REPLAY PATH (2026-12-13, ticket intent-fuzz-replaypath-not-passed). `seed` +
+ * `path` alone cannot walk a multi-segment shrink path for an `fc.commands`
+ * value: fast-check also needs the commands' own `replayPath` (the
+ * `/*replayPath="…"*\/` token it prints beside the counterexample, which the
+ * harness stores inside the fixture's `story`). Without it every fixture threw
+ * `Unable to replay, got wrong path=…`, which reads exactly like a stale seed —
+ * so the crystallized layer pinned nothing. The replayer now pulls that token out
+ * of the story and hands it to the builder, which MUST pass it through:
+ * `fc.commands(commands, { maxCommands, replayPath })`. Proven on packing-list
+ * 2026-09-08 (backing the product fix out turned the fixture red again).
  *
  * tsc-clean against a fresh Expo app: static import is only `fast-check`; the
  * directory read routes through the CommonJS core (required, not resolved).
@@ -31,8 +42,17 @@ interface ReplayCore {
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const core = require('./harnessCore.cjs') as ReplayCore;
 
-/** A model's property builder — returns the property the live fuzzer runs. */
-export type PropertyBuilder = () => fc.IPropertyWithHooks<unknown>;
+/** A model's property builder — returns the property the live fuzzer runs.
+ *  `replayPath` is undefined for a live run and the fixture's token on replay;
+ *  pass it straight to `fc.commands(..., { replayPath })`. */
+export type PropertyBuilder = (replayPath?: string) => fc.IPropertyWithHooks<unknown>;
+
+/** Pull fast-check's own `/*replayPath="…"*\/` token out of a stored story. */
+export function replayPathOf(story: string | undefined): string | undefined {
+  if (!story) return undefined;
+  const m = /replayPath="([^"]*)"/.exec(story);
+  return m ? m[1] : undefined;
+}
 
 export interface ReplayConfig {
   /** model key -> the SAME property builder the live fuzzer uses. */
@@ -80,7 +100,12 @@ export function replayRegressions(config: ReplayConfig): void {
 
       it(`replays ${label}`, () => {
         // Re-run the EXACT minimized failing case. Throws if the bug regressed.
-        fc.assert(build(), { seed: reg.seed as number, path: reg.path as string, numRuns: 1, endOnFailure: true });
+        fc.assert(build(replayPathOf(reg.story)), {
+          seed: reg.seed as number,
+          path: reg.path as string,
+          numRuns: 1,
+          endOnFailure: true,
+        });
       });
     }
   });

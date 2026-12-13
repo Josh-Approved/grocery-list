@@ -99,8 +99,9 @@ function setup(): { model: Model; real: Real } {
   return { model: { values: new Map() }, real: { store } };
 }
 
-export function buildTrackerProperty(): fc.IPropertyWithHooks<unknown> {
-  return fc.property(fc.commands(commands, { maxCommands: 60 }), (cmds) => {
+export function buildTrackerProperty(replayPath?: string): fc.IPropertyWithHooks<unknown> {
+  // replayPath: undefined live; the fixture's token on replay (see replay.ts).
+  return fc.property(fc.commands(commands, { maxCommands: 60, replayPath }), (cmds) => {
     const s = setup();
     fc.modelRun(() => ({ model: s.model, real: s.real }), cmds);
   }) as unknown as fc.IPropertyWithHooks<unknown>;

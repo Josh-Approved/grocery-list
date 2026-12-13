@@ -16,7 +16,7 @@ Synced into an app by `node scripts/sync.mjs intent-fuzz <app>`; dropped by
 |---|---|
 | `harness.ts` | `runIntentFuzz(config)` — runs `fc.commands`, logs the seed, and on a counterexample crystallizes the failure (fixture + ledger intake + fuzz-log) and throws. tsc-clean (only imports `fast-check`). |
 | `harnessCore.cjs` | the pure, node-testable core: seed/profile resolution, story serialization, shrink-shape guard, and the one failure-crystallization path. Owns all fs/node work. |
-| `replay.ts` | `replayRegressions({ models })` — registers one Jest test per checked-in `qa/regressions/*.json`, re-running its exact minimal case forever. |
+| `replay.ts` | `replayRegressions({ models })` — registers one Jest test per checked-in `qa/regressions/*.json`, re-running its exact minimal case forever. Each builder takes `replayPath?` and MUST pass it to `fc.commands(..., { replayPath })`, or a shrunk fixture throws `Unable to replay, got wrong path` (it is not a stale seed). |
 | `models/*.model.ts.template` | a starter command-model per archetype (`list`, `list-sync`, `timer`, `tracker`) with intent oracles. Copy one to activate. |
 | `selftest.mjs` | `node qa/intent-fuzz/selftest.mjs` — proves the pure core (no app, no fast-check). |
 

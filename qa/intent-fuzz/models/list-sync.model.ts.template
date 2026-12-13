@@ -194,8 +194,9 @@ function atQuiescence(s: { model: Model; real: Real }): void {
   intent(`I-CONVERGE: devices agree after sync (A=[${printA}] B=[${printB}])`, printA === printB);
 }
 
-export function buildListSyncProperty(): fc.IPropertyWithHooks<unknown> {
-  return fc.property(fc.commands(commands, { maxCommands: 60 }), (cmds) => {
+export function buildListSyncProperty(replayPath?: string): fc.IPropertyWithHooks<unknown> {
+  // replayPath: undefined live; the fixture's token on replay (see replay.ts).
+  return fc.property(fc.commands(commands, { maxCommands: 60, replayPath }), (cmds) => {
     const s = setup();
     fc.modelRun(() => ({ model: s.model, real: s.real }), cmds);
     atQuiescence(s);
