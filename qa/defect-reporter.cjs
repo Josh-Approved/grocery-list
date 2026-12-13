@@ -49,6 +49,13 @@
  * tag is taken when the test runs because by the nightly ingest the worker may
  * already have committed the file, which would make the proof look real.
  *
+ * REPLAY ENVIRONMENT (2026-12-13, ticket defect-sweep-false-stale-clean-env):
+ * every failure line also carries `replayEnv` — the run's EXPO_PUBLIC_* and TZ
+ * values, always present (an empty object means "captured, nothing set"). The
+ * nightly sets EXPO_PUBLIC_QA_MODE=1; a sweep that re-ran the test without it
+ * saw a pass and started retiring defects that were still failing every night.
+ * `defects.mjs sweep` replays the probe under exactly this env.
+ *
  * Zero deps, zero network, zero agent tokens. Synced into apps via `sync.mjs qa`.
  * Register it in an app's jest config:  "reporters": ["default", "<path>"].
  * Self-test: `node qa/defect-reporter.cjs --self-test`.
@@ -100,6 +107,16 @@ function testIdOf(file, a) {
   return `${baseNoExt(file)}::${fullNameOf(a)}`;
 }
 
+/** The env slice a defect needs to reproduce: EXPO_PUBLIC_* (inlined into the
+ *  app at bundle time, so it changes app behaviour under test) + TZ. Pure. */
+function replayEnvOf(env = process.env) {
+  const out = {};
+  for (const k of Object.keys(env).sort()) {
+    if (/^EXPO_PUBLIC_[A-Z0-9_]+$/.test(k) || k === 'TZ') out[k] = String(env[k]);
+  }
+  return out;
+}
+
 /**
  * True when this run's failures are deliberate (failing-first proof run) or
  * synthetic (Stryker mutation worker) — intake + run-summary writes are
@@ -142,6 +159,7 @@ class DefectReporter {
     this._lines = [];
     this._tests = {}; // testId -> { status, invocations, flaky }
     this._suppressed = isSuppressedRun(this._rootDir);
+    this._replayEnv = replayEnvOf(process.env);
     this._fileState = (options && options.fileState) || testFileState;
     this._stateMemo = new Map();
   }
@@ -170,6 +188,7 @@ class DefectReporter {
         kind: 'test-failure', file, fullName: `${file} (suite failed to load)`,
         assertion: msg, class: 'build', date,
         testFileState: this._suppressed ? 'unknown' : this._stateOf(testResult.testFilePath),
+        replayEnv: this._replayEnv,
         signature: advisorySignature(file, `${file} (suite failed to load)`, msg),
       });
       return;
@@ -194,6 +213,7 @@ class DefectReporter {
         kind: 'test-failure', file, fullName,
         assertion, class: 'correctness', date,
         testFileState: this._suppressed ? 'unknown' : this._stateOf(testResult.testFilePath),
+        replayEnv: this._replayEnv,
         signature: advisorySignature(file, fullName, assertion),
       });
     }
@@ -237,6 +257,7 @@ class DefectReporter {
 module.exports = DefectReporter;
 module.exports.isSuppressedRun = isSuppressedRun;
 module.exports.testFileState = testFileState;
+module.exports.replayEnvOf = replayEnvOf;
 
 // --self-test: node qa/defect-reporter.cjs --self-test  (zero deps, tmp-dir only)
 if (require.main === module && process.argv.includes('--self-test')) {
@@ -303,5 +324,12 @@ if (require.main === module && process.argv.includes('--self-test')) {
   assert.equal(testFileState('/r/a.test.ts', fake({ 'rev-parse': 'true', 'ls-files': 'a', status: '' })), 'clean');
   // 9. real git: this file's own repo answers without throwing
   assert.ok(['untracked', 'modified', 'clean', 'unknown'].includes(testFileState(__filename)));
-  console.log('defect-reporter self-test: 9/9 OK');
+  // 10. failure lines carry the run's replay env (EXPO_PUBLIC_* + TZ only)
+  assert.deepEqual(replayEnvOf({ EXPO_PUBLIC_QA_MODE: '1', TZ: 'UTC', HOME: '/h', GH_TOKEN: 's', expo_public_x: 'y' }), { EXPO_PUBLIC_QA_MODE: '1', TZ: 'UTC' });
+  assert.deepEqual(replayEnvOf({ PATH: '/bin' }), {});
+  const envRoot = fresh();
+  run(envRoot, { EXPO_PUBLIC_QA_MODE: '1' });
+  const envLine = JSON.parse(fs.readFileSync(path.join(envRoot, 'qa', 'defect-intake.jsonl'), 'utf8').trim().split('\n')[0]);
+  assert.equal(envLine.replayEnv && envLine.replayEnv.EXPO_PUBLIC_QA_MODE, '1', 'failure line must carry replayEnv');
+  console.log('defect-reporter self-test: 10/10 OK');
 }
