@@ -9,7 +9,8 @@
  * "trigger" button that fires `open(config)` so the dialog becomes visible; we
  * then press its real buttons and assert the observable outcome (a config
  * callback fired, or the dialog closed). Queries go by role/label/text only —
- * no testID, no snapshots.
+ * no snapshots. The one testID is the scrim, which is deliberately not an
+ * accessibility element, so no role or label can reach it.
  *
  * Menu-option handlers are deferred ~260ms past the sheet dismissal (so native
  * presentations aren't rejected by iOS mid-animation) — those assertions go
@@ -246,8 +247,8 @@ describe('usePrompt', () => {
     );
 
     await user.press(screen.getByRole('button', { name: 'trigger' }));
-    // Two buttons carry the Cancel label (scrim + ghost) — pressing either closes.
-    await user.press(screen.getAllByRole('button', { name: 'Cancel' })[0]);
+    // Tapping outside the card (the scrim) abandons the edit.
+    await user.press(screen.getByTestId('dialog-scrim'));
     expect(onSubmit).not.toHaveBeenCalled();
     expect(
       screen.queryByLabelText('Rename list', { includeHiddenElements: true })
@@ -260,9 +261,10 @@ describe('usePrompt', () => {
     await render(wrap(<PromptHarness onSubmit={onSubmit} initialValue="Keep me" />));
 
     await user.press(screen.getByRole('button', { name: 'trigger' }));
-    // Index 0 is the scrim (covered above); index 1 is the ghost button in the
-    // card — the one a user actually aims at. Both must abandon the edit.
-    await user.press(screen.getAllByRole('button', { name: 'Cancel' })[1]);
+    // Exactly one control answers to "Cancel" — the scrim is not a named
+    // control, so Voice Control's "Cancel" can only mean this button.
+    expect(screen.getAllByRole('button', { name: 'Cancel' })).toHaveLength(1);
+    await user.press(screen.getByRole('button', { name: 'Cancel' }));
 
     expect(onSubmit).not.toHaveBeenCalled();
     expect(screen.queryByLabelText('Rename list', { includeHiddenElements: true })).toBeNull();
@@ -360,8 +362,8 @@ describe('useConfirm', () => {
     await render(wrap(<ConfirmHarness onConfirm={onConfirm} />));
 
     await user.press(screen.getByRole('button', { name: 'trigger' }));
-    // Two buttons carry the Cancel label (scrim + ghost) — pressing either closes.
-    await user.press(screen.getAllByRole('button', { name: 'Cancel' })[0]);
+    // Tapping outside the card (the scrim) is a "no".
+    await user.press(screen.getByTestId('dialog-scrim'));
     expect(onConfirm).not.toHaveBeenCalled();
     expect(screen.queryByRole('header', { name: 'Delete this list?' })).toBeNull();
   });
@@ -372,9 +374,10 @@ describe('useConfirm', () => {
     await render(wrap(<ConfirmHarness onConfirm={onConfirm} />));
 
     await user.press(screen.getByRole('button', { name: 'trigger' }));
-    // Index 0 is the scrim (covered above); index 1 is the ghost button in the
-    // card — the deliberate "no" a user aims at on a destructive confirm.
-    await user.press(screen.getAllByRole('button', { name: 'Cancel' })[1]);
+    // The deliberate "no" a user aims at on a destructive confirm — and the
+    // only control named "Cancel".
+    expect(screen.getAllByRole('button', { name: 'Cancel' })).toHaveLength(1);
+    await user.press(screen.getByRole('button', { name: 'Cancel' }));
 
     expect(onConfirm).not.toHaveBeenCalled();
     expect(screen.queryByRole('header', { name: 'Delete this list?' })).toBeNull();

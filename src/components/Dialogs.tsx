@@ -160,13 +160,13 @@ export function usePrompt(): {
       onRequestClose={close}
     >
       <KeyboardAvoidingView style={s.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <Pressable
-          style={s.centerOverlay}
-          onPress={close}
-          accessibilityRole="button"
-          accessibilityLabel={t('common.cancel')}
-        >
-          <Pressable style={s.card} onPress={(e) => e.stopPropagation()}>
+        {/* The scrim and the card are tap targets, not controls. Naming the
+            scrim "Cancel" gave Voice Control two controls answering to one
+            word (a11y/distinct-accessible-name), and a Pressable is an
+            accessibility element by default, which on iOS hides everything
+            inside it. The in-card Cancel and the back gesture still close. */}
+        <Pressable style={s.centerOverlay} onPress={close} accessible={false} testID="dialog-scrim">
+          <Pressable style={s.card} onPress={(e) => e.stopPropagation()} accessible={false}>
             <Text style={s.cardTitle} accessibilityRole="header">
               {state.title}
             </Text>
@@ -247,13 +247,9 @@ export function useConfirm(): {
       statusBarTranslucent
       onRequestClose={close}
     >
-      <Pressable
-        style={s.centerOverlay}
-        onPress={close}
-        accessibilityRole="button"
-        accessibilityLabel={t('common.cancel')}
-      >
-        <Pressable style={s.card} onPress={(e) => e.stopPropagation()}>
+      {/* Not a named control — see usePrompt. */}
+      <Pressable style={s.centerOverlay} onPress={close} accessible={false} testID="dialog-scrim">
+        <Pressable style={s.card} onPress={(e) => e.stopPropagation()} accessible={false}>
           <Text style={s.cardTitle} accessibilityRole="header">
             {state.title}
           </Text>

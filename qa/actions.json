@@ -22,7 +22,7 @@
     {
       "id": "components/AddItemsSheet#pressable-settab",
       "label": "Pressable (dynamic label)",
-      "where": "src/components/AddItemsSheet.tsx:88",
+      "where": "src/components/AddItemsSheet.tsx:95",
       "proof": {
         "kind": "none"
       },
@@ -31,7 +31,7 @@
     {
       "id": "components/AddItemsSheet#common.done",
       "label": "common.done",
-      "where": "src/components/AddItemsSheet.tsx:114",
+      "where": "src/components/AddItemsSheet.tsx:122",
       "proof": {
         "kind": "none"
       },
@@ -76,7 +76,7 @@
     {
       "id": "components/Dialogs#common.cancel-2",
       "label": "common.cancel",
-      "where": "src/components/Dialogs.tsx:163",
+      "where": "src/components/Dialogs.tsx:189",
       "proof": {
         "kind": "none"
       },
@@ -85,7 +85,7 @@
     {
       "id": "components/Dialogs#common.cancel-3",
       "label": "common.cancel",
-      "where": "src/components/Dialogs.tsx:189",
+      "where": "src/components/Dialogs.tsx:258",
       "proof": {
         "kind": "none"
       },
@@ -275,7 +275,7 @@
     {
       "id": "components/ReviewModal#common.notnow",
       "label": "common.notNow",
-      "where": "src/components/ReviewModal.tsx:162",
+      "where": "src/components/ReviewModal.tsx:226",
       "proof": {
         "kind": "none"
       },
@@ -320,7 +320,7 @@
     {
       "id": "components/TipJarSheet#common.done",
       "label": "common.done",
-      "where": "src/components/TipJarSheet.tsx:112",
+      "where": "src/components/TipJarSheet.tsx:124",
       "proof": {
         "kind": "none"
       },
@@ -329,7 +329,7 @@
     {
       "id": "components/TipJarSheet#pressable-ontip",
       "label": "Pressable (dynamic label)",
-      "where": "src/components/TipJarSheet.tsx:146",
+      "where": "src/components/TipJarSheet.tsx:158",
       "proof": {
         "kind": "none"
       },
@@ -338,7 +338,7 @@
     {
       "id": "components/TipJarSheet#common.maybelater",
       "label": "common.maybeLater",
-      "where": "src/components/TipJarSheet.tsx:178",
+      "where": "src/components/TipJarSheet.tsx:190",
       "proof": {
         "kind": "none"
       },
@@ -570,24 +570,6 @@
       "note": "Pressable · onPress"
     },
     {
-      "id": "components/Dialogs#common.cancel-4",
-      "label": "common.cancel",
-      "where": "src/components/Dialogs.tsx:250",
-      "proof": {
-        "kind": "none"
-      },
-      "note": "Pressable · onPress"
-    },
-    {
-      "id": "components/Dialogs#common.cancel-5",
-      "label": "common.cancel",
-      "where": "src/components/Dialogs.tsx:262",
-      "proof": {
-        "kind": "none"
-      },
-      "note": "Pressable · onPress"
-    },
-    {
       "id": "components/SiriSetting#pressable-setopen",
       "label": "Pressable (dynamic label)",
       "where": "src/components/SiriSetting.tsx:104",
@@ -689,7 +671,7 @@
     {
       "id": "components/Dialogs#pressable-e.stoppropagation-3",
       "label": "Pressable (dynamic label)",
-      "where": "src/components/Dialogs.tsx:256",
+      "where": "src/components/Dialogs.tsx:252",
       "proof": {
         "kind": "none"
       },
@@ -698,7 +680,7 @@
     {
       "id": "components/Dialogs#pressable-confirm",
       "label": "Pressable (dynamic label)",
-      "where": "src/components/Dialogs.tsx:270",
+      "where": "src/components/Dialogs.tsx:266",
       "proof": {
         "kind": "none"
       },
@@ -770,7 +752,7 @@
     {
       "id": "components/SyncStatusBar#pressable-onpress",
       "label": "Pressable (dynamic label)",
-      "where": "src/components/SyncStatusBar.tsx:61",
+      "where": "src/components/SyncStatusBar.tsx:92",
       "proof": {
         "kind": "none"
       },
@@ -842,7 +824,7 @@
     {
       "id": "screens/ListsHomeScreen#home.createlist",
       "label": "home.createList",
-      "where": "src/screens/ListsHomeScreen.tsx:228",
+      "where": "src/screens/ListsHomeScreen.tsx:229",
       "proof": {
         "kind": "none"
       },
@@ -878,7 +860,25 @@
     {
       "id": "components/ReviewModal#about.review",
       "label": "about.review",
-      "where": "src/components/ReviewModal.tsx:150",
+      "where": "src/components/ReviewModal.tsx:214",
+      "proof": {
+        "kind": "none"
+      },
+      "note": "Pressable · onPress"
+    },
+    {
+      "id": "components/Dialogs#dialog-scrim",
+      "label": "dialog-scrim",
+      "where": "src/components/Dialogs.tsx:168",
+      "proof": {
+        "kind": "none"
+      },
+      "note": "Pressable · onPress"
+    },
+    {
+      "id": "components/Dialogs#dialog-scrim-2",
+      "label": "dialog-scrim",
+      "where": "src/components/Dialogs.tsx:251",
       "proof": {
         "kind": "none"
       },
