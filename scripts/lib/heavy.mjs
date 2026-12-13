@@ -4,8 +4,9 @@
  * condition, 2026-07-04.
  *
  * WHY THIS EXISTS
- * The factory's nightly engine + release train are moving to a Mac mini that is
- * an M2 with 8 GB RAM. Heavy work (local EAS builds, emulator suites, the QA
+ * The factory's scheduled jobs run on a Mac mini that is an M2 with 8 GB RAM
+ * (written 2026-07-04 for the move there; since 2026-12-07 GitHub Actions runs
+ * them on it — runbooks/factory-jobs.md). Heavy work (local EAS builds, emulator suites, the QA
  * matrix, two-device E2E, monkey, Stryker mutation) cannot run in parallel there
  * without thrashing/OOM. This module makes heavy work run STRICTLY ONE AT A TIME
  * on low-RAM machines, sized to what the machine can hold — a cross-process
@@ -77,7 +78,7 @@ const LOW_RAM_THRESHOLD = 16 * GIB; // < 16 GB ⇒ serialize heavy work
 export const HEARTBEAT_MS = 30_000;
 /** A heartbeat older than this means the holder is orphaned/frozen, not busy.
  *  Ten missed beats — generous enough that a swapping 8 GB mini under a build
- *  never trips it, short enough that a release train is not blocked for long. */
+ *  never trips it, short enough that a release build is not blocked for long. */
 export const HEARTBEAT_STALE_MS = 5 * 60_000;
 /** Nothing legitimately holds the heavy lock for three hours. The backstop for
  *  holders that predate heartbeats. Override with HEAVY_MAX_HOLD_MS (ms). */
@@ -412,8 +413,8 @@ export async function withHeavyLock(label, fn, opts = {}) {
   const profile = opts.profile || machineProfile();
   const log = opts.log || defaultLog;
   if (profile !== 'low-ram' && !opts.force) return fn();
-  // Re-entrancy: matrix→capture, chain-runner→ship-eas, run-due-jobs→job all
-  // nest. The outer holder already owns the machine-wide lock and passes
+  // Re-entrancy: matrix→capture, chain-runner→ship-eas, nightly-local→matrix
+  // all nest. The outer holder already owns the machine-wide lock and passes
   // JA_HEAVY_HELD to its children (the `run` CLI spawns with it in the env), so
   // an inner acquire here would self-deadlock. Pass through instead.
   if (process.env.JA_HEAVY_HELD && !opts.force) {
@@ -618,7 +619,7 @@ async function selfTest() {
     check('steals a stale (dead-pid) lock', tryClaim('d', () => {}) === true && readHolder().label === 'd');
 
     // the orphan case: holder pid is ALIVE (us) but its heartbeat went quiet.
-    // Before heavy-lock-orphan-blocks-train this wedged the release train.
+    // Before heavy-lock-orphan-blocks-train this wedged a release build.
     stopHeartbeat();
     fs.unlinkSync(lockPath());
     fs.writeFileSync(lockPath(), JSON.stringify({ pid: process.pid, label: 'orphan-stryker', ts: Date.now() - 30 * 60_000, hb: true }));

@@ -514,7 +514,7 @@ const report = {
   ok,
   // COMMIT BINDING + FRESHNESS (ticket qa-verdict-commit-binding, 2026-08-15).
   // A verdict with no commit on it is a verdict about nothing: consumers
-  // (release-board.mjs readQaGreen, submit-production.mjs gateFor) read the bare
+  // (submit-production.mjs gateFor; the retired release-board.mjs readQaGreen) read the bare
   // `ok` flag and trust it as current, so a report from weeks and dozens of
   // commits ago reads exactly like one run a minute ago. That is not
   // hypothetical — grocery-list sat HELD off the release train for 26 days on a

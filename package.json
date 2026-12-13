@@ -83,7 +83,10 @@
       "<rootDir>/qa/known-bad/",
       "<rootDir>/.stryker-tmp/"
     ],
-    "testTimeout": 30000
+    "testTimeout": 30000,
+    "setupFiles": [
+      "react-native-gesture-handler/jestSetup"
+    ]
   },
   "overrides": {
     "xcode": {

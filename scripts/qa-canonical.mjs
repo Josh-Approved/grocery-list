@@ -3523,6 +3523,150 @@ const ruleMultilineNotes = () => {
   return pass(id, 'Notes/description TextInputs are multiline with top-aligned text');
 };
 
+// ---------- rules: the 2026-12-12 dogfooding paper cuts (Relationships) ----------
+//
+// Josh used one app for a few days and hit nine small things. Three of them are
+// shapes a linter can see, so it looks for them now in every app.
+
+// Text between the braces of a JSX attribute opening at `open` ('{').
+const attrBody = (code, open) => matchBalanced(code, open, '{', '}')?.inner ?? '';
+
+// Pure core (self-tested): ux/live-field-keeps-typing. A store action that trims
+// its text and is called from an onChange/onChangeText runs on EVERY keystroke,
+// so "Mary " becomes "Mary" before "Ann" can follow: the field silently can't
+// hold a space (Relationships shipped this in both the name and "How you met").
+// A blank GUARD (`if (!text.trim()) return`) is fine and doesn't count.
+const detectLiveTrim = (storeCode, uiCode) => {
+  const hits = [];
+  const re = /\b(\w+)\s*:\s*\(([^()]*)\)\s*=>\s*\{/g;
+  let m;
+  while ((m = re.exec(storeCode)) !== null) {
+    const body = attrBody(storeCode, m.index + m[0].length - 1);
+    const params = m[2].split(',').map((x) => x.trim().split(/[:=?\s]/)[0]).filter(Boolean);
+    const trimmed = params.find((x) => new RegExp(`(?<![!\\w.])${x}\\.trim\\(\\)`).test(body));
+    if (!trimmed) continue;
+    const call = new RegExp(`\\b${m[1]}\\s*\\(`);
+    const attr = /\bonChange(?:Text)?\s*=\s*\{/g;
+    let a;
+    while ((a = attr.exec(uiCode)) !== null) {
+      if (call.test(attrBody(uiCode, a.index + a[0].length - 1))) {
+        hits.push({ action: m[1], param: trimmed });
+        break;
+      }
+    }
+  }
+  return hits;
+};
+
+// Pure core (self-tested): ux/saved-entries-editable. A store that can add an
+// entry must be able to change it and remove it. Add-only means a typo is
+// permanent; add-and-remove means retyping it. Matching is on the noun's last
+// word, so addKitItems is satisfied by updateItem or setItemNote. Not entries,
+// so skipped: bulk seeding (addFromLibrary) and on/off membership (addStaple
+// next to isStaple). A bare setName / setNote / setText edits the store's items.
+const detectUneditableEntries = (storeCode) => {
+  const names = [...new Set([...storeCode.matchAll(/^\s*(\w+)\s*:\s*(?:async\s*)?\(/gm)].map((m) => m[1]))];
+  const hits = [];
+  for (const n of names) {
+    const noun = /^add([A-Z]\w*)$/.exec(n)?.[1];
+    if (!noun || /^(?:From|All|Many)/.test(noun) || names.includes(`is${noun}`)) continue;
+    const word = noun.match(/[A-Z][a-z0-9]*/g).pop().replace(/s$/, '');
+    const has = (verbs) => names.some((x) => new RegExp(`^(?:${verbs})\\w*${word}`).test(x));
+    const genericEdit = /^(?:Item|Entry)$/.test(word) && names.some((x) => /^set(?:Name|Note|Text|Title)$/.test(x));
+    const missing = [];
+    if (!genericEdit && !has('update|edit|set|rename|change|patch')) missing.push('edit');
+    if (!has('remove|delete|clear')) missing.push('delete');
+    if (missing.length) hits.push({ action: n, missing });
+  }
+  return hits;
+};
+
+// Pure core (self-tested): ux/commit-dismisses-keyboard. A handler that empties a
+// field is the end of that entry. If nothing in the file ever puts the keyboard
+// away, tapping the button leaves it covering half the screen. Deliberate
+// rapid-fire entry (submitBehavior="submit" / blurOnSubmit={false}) is exempt, as
+// are search boxes, where clearing isn't committing.
+const detectKeyboardLeftUp = (code) => {
+  if (/Keyboard\s*\.\s*dismiss\s*\(|\.blur\s*\(|submitBehavior\s*=\s*["']submit["']|blurOnSubmit\s*=\s*\{\s*false/.test(code)) return [];
+  const hits = [];
+  const re = /<\s*TextInput\b/g;
+  let m;
+  while ((m = re.exec(code)) !== null) {
+    const bound = /^\w+$/.exec((attrBraceValue(openingTag(code, m.index), 'value') || '').trim())?.[0];
+    if (!bound || /search|query|filter/i.test(bound)) continue;
+    const setter = `set${bound[0].toUpperCase()}${bound.slice(1)}`;
+    const clear = new RegExp(`\\b${setter}\\(\\s*(?:''|"")\\s*\\)`).exec(code);
+    if (clear) hits.push({ line: code.slice(0, clear.index).split(/\r?\n/).length, field: bound });
+  }
+  return hits;
+};
+
+const srcFilesUnder = (...dirs) => srcSourceFiles().filter((f) => {
+  const rel = relative(join(appDir, 'src'), f).replace(/\\/g, '/');
+  return dirs.some((d) => rel.startsWith(`${d}/`));
+});
+
+const ruleLiveFieldKeepsTyping = () => {
+  const id = 'ux/live-field-keeps-typing';
+  if (surface !== 'rn') return skip(id, 'Not an RN app');
+  if (ruleSkipsAll(id)) return skip(id, 'Disabled via qa/baseline.json "ux/live-field-keeps-typing/skip"');
+  const stores = srcFilesUnder('store', 'state');
+  if (!stores.length) return skip(id, 'No src/store');
+  const ui = srcFilesUnder('screens', 'components').map((f) => stripComments(readText(f) || '')).join('\n');
+  const hits = [];
+  for (const f of stores) {
+    const rel = relative(appDir, f);
+    if (ruleSkipsFile(id, rel)) continue;
+    for (const h of detectLiveTrim(stripComments(readText(f) || ''), ui)) {
+      hits.push(`${rel}: ${h.action}() trims "${h.param}" and runs on every keystroke`);
+    }
+  }
+  if (hits.length) {
+    return uxWarn(id, 'A live text field loses spaces — its store action trims on every keystroke, so a second word can never be typed. Store what was typed; trim when displaying or on an explicit save', hits);
+  }
+  return pass(id, 'No live field trims as you type');
+};
+
+const ruleSavedEntriesEditable = () => {
+  const id = 'ux/saved-entries-editable';
+  if (surface !== 'rn') return skip(id, 'Not an RN app');
+  if (ruleSkipsAll(id)) return skip(id, 'Disabled via qa/baseline.json "ux/saved-entries-editable/skip"');
+  const stores = srcFilesUnder('store', 'state');
+  if (!stores.length) return skip(id, 'No src/store');
+  const hits = [];
+  for (const f of stores) {
+    const rel = relative(appDir, f);
+    if (ruleSkipsFile(id, rel)) continue;
+    for (const h of detectUneditableEntries(stripComments(readText(f) || ''))) {
+      hits.push(`${rel}: ${h.action}() has no matching ${h.missing.join(' or ')}`);
+    }
+  }
+  if (hits.length) {
+    return warn(id, 'Something a person can save can\'t be changed or removed afterwards. Every saved entry is a row that opens its editor (change it, delete it behind a confirm)', hits);
+  }
+  return pass(id, 'Every add has an edit and a delete');
+};
+
+const ruleCommitDismissesKeyboard = () => {
+  const id = 'ux/commit-dismisses-keyboard';
+  if (surface !== 'rn') return skip(id, 'Not an RN app');
+  if (ruleSkipsAll(id)) return skip(id, 'Disabled via qa/baseline.json "ux/commit-dismisses-keyboard/skip"');
+  const files = srcFilesUnder('screens', 'components');
+  if (!files.length) return skip(id, 'No screen/component source files');
+  const hits = [];
+  for (const f of files) {
+    const rel = relative(appDir, f);
+    if (ruleSkipsFile(id, rel)) continue;
+    for (const h of detectKeyboardLeftUp(stripComments(readText(f) || ''))) {
+      hits.push(`${rel}:${h.line}: "${h.field}" is cleared on commit but the keyboard stays up`);
+    }
+  }
+  if (hits.length) {
+    return uxWarn(id, 'Committing an entry leaves the keyboard covering the screen. Call Keyboard.dismiss() in the handler, or set submitBehavior="submit" if rapid-fire entry is the point', hits);
+  }
+  return pass(id, 'Committing an entry puts the keyboard away');
+};
+
 // ---------- rule: sync/status-honesty-wired (ticket linter-shared-sync-status-honesty-wiring) ----------
 //
 // A shared-sync consumer whose engine constructs DropBoxTransport but never
@@ -3805,6 +3949,9 @@ const CANONICAL_RULES = [
   ruleEmptyStatePresent,
   ruleDestructiveConfirm,
   ruleMultilineNotes,
+  ruleLiveFieldKeepsTyping,
+  ruleSavedEntriesEditable,
+  ruleCommitDismissesKeyboard,
   ruleSyncStatusHonestyWired,
   ruleReviewPromptWired,
   ruleTipJarWired,
@@ -4207,6 +4354,37 @@ export const es = {
     'multiline-notes: a search field mentioning notes is silent');
   assert(detectSingleLineNotesInputs(`<TextInput placeholder={t('task.notesPlaceholder')} value={v} onChangeText={c}/>`).length === 1,
     'multiline-notes: an i18n notes key marks the field notes-class');
+
+  // ux/live-field-keeps-typing
+  const trimStore = `rename: (id, name) => { mutate(id, (p) => ({ ...p, name: name.trim() })); },`;
+  assert(detectLiveTrim(trimStore, `<TextInput onChangeText={(v) => rename(p.id, v)}/>`).length === 1,
+    'live-trim: a trimming action called from onChangeText fires (the shipped Relationships bug)');
+  assert(detectLiveTrim(trimStore, `<PersonTextSheet onChange={(v) => rename(p.id, v)}/>`).length === 1,
+    'live-trim: the same through a wrapper component\'s onChange fires');
+  assert(detectLiveTrim(trimStore, `<Pressable onPress={() => rename(p.id, draft)}/>`).length === 0,
+    'live-trim: trimming on an explicit save passes');
+  assert(detectLiveTrim(`rename: (id, name) => { if (!name.trim()) return; save(id, name); },`, `<TextInput onChangeText={(v) => rename(p.id, v)}/>`).length === 0,
+    'live-trim: a blank guard that stores the raw text passes');
+
+  // ux/saved-entries-editable
+  assert(detectUneditableEntries(`  addPreference: (id, t) => void;\n  removePreference: (id) => void;`)[0]?.missing.join() === 'edit',
+    'editable: add + remove with no edit fires');
+  assert(detectUneditableEntries(`  addItem: (t) => void;\n  updateItem: (id) => void;\n  deleteItem: (id) => void;`).length === 0,
+    'editable: add + update + delete passes');
+  assert(detectUneditableEntries(`  addItem: (t) => void;\n  setItemNote: (id) => void;\n  removeItems: (ids) => void;`).length === 0,
+    'editable: loosely matching nouns pass');
+  assert(detectUneditableEntries(`  addStaple: (t) => void;\n  isStaple: (t) => boolean;\n  removeStaple: (t) => void;\n  addFromLibrary: (x) => void;`).length === 0,
+    'editable: on/off membership and bulk seeding are not entries');
+
+  // ux/commit-dismisses-keyboard
+  const logForm = `const onLog = () => { log(note); setNote(''); };\n<TextInput value={note} onChangeText={setNote} multiline/>`;
+  assert(detectKeyboardLeftUp(logForm).length === 1, 'keyboard: clearing a field on commit with no dismiss fires');
+  assert(detectKeyboardLeftUp(logForm.replace(`setNote('');`, `setNote(''); Keyboard.dismiss();`)).length === 0,
+    'keyboard: the same with a dismiss passes');
+  assert(detectKeyboardLeftUp(`<TextInput value={text} submitBehavior="submit"/>; setText('');`).length === 0,
+    'keyboard: deliberate rapid-fire entry passes');
+  assert(detectKeyboardLeftUp(`<TextInput value={query}/><X onPress={() => setQuery('')}/>`).length === 0,
+    'keyboard: clearing a search box is not a commit');
 
   // sync/status-honesty-wired
   assert(Array.isArray(detectStatusHonestyGap([

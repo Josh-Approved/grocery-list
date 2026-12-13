@@ -5,5 +5,6 @@
   "theme/enforce": true,
   "absolute-pane/enforce": true,
   "a11y/enforce": true,
-  "storage/enforce": true
+  "storage/enforce": true,
+  "ux/enforce": true
 }

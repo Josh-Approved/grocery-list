@@ -36,8 +36,17 @@ name: Nightly deep suites
 #
 # GH Actions minutes (incl. macOS) are free for public repos, so the nightly
 # breadth costs nothing. The emulator-heavy pieces CI can't run reliably (full
-# device matrix, two-device chaos E2E) run on local hardware via the T5
-# `nightly-local` job, NOT here — see uplevel3/05-nightly-engine.md § Stage 2.
+# device matrix, two-device chaos E2E) are NOT here: they live in the factory's
+# scripts/qa/nightly-local.mjs, run by hand since 2026-12-07 (it is no longer a
+# scheduled job — these nightly suites already run the device tests).
+#
+# ── SCHEDULE ─────────────────────────────────────────────────────────────────
+# This workflow runs on its OWN GitHub cron (below). Nothing on the Mac mini
+# dispatches it any more (the factory's old dispatch-nightly-ci.sh was retired
+# 2026-12-07 with the launchd scheduler). Watch out: GitHub DISABLES scheduled
+# workflows in a repo with no commits for 60 days, silently — that is what
+# stopped tally's nightly. Re-enable with `gh workflow enable nightly.yml -R
+# Josh-Approved/<app>` when an app's nightly goes quiet.
 #
 # Build is `eas build --local` (never raw xcodebuild / gradlew), same as the PR
 # gate — see stack/eas-build.md. Surface gating runs in the `detect` job, never a

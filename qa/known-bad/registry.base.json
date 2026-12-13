@@ -31,6 +31,20 @@
       "why": "Bad.tsx has a button reading \"Save\" whose accessibilityLabel is \"Store this timer\" — must FAIL (Voice Control matches the spoken visible text against the label, so the control cannot be activated by name)."
     },
     {
+      "gate": "ux/live-field-keeps-typing",
+      "kind": "canonical-rule",
+      "fixture": "canonical",
+      "rule": "ux/live-field-keeps-typing",
+      "why": "store/notes.ts trims in an action LogForm.tsx calls from onChangeText — must FAIL (the field can never hold a space)."
+    },
+    {
+      "gate": "ux/commit-dismisses-keyboard",
+      "kind": "canonical-rule",
+      "fixture": "canonical",
+      "rule": "ux/commit-dismisses-keyboard",
+      "why": "LogForm.tsx clears its entry on commit and never dismisses the keyboard — must FAIL (the keyboard is left covering the screen)."
+    },
+    {
       "gate": "telemetry/no-analytics-deps",
       "kind": "canonical-rule",
       "fixture": "canonical",
