@@ -120,9 +120,9 @@ jobs:
     needs: detect
     if: needs.detect.outputs.is-rn == 'true'
     runs-on: ubuntu-latest
-    # 20 (deep jest) + 10 (quarantine) + 90 (Stryker) + ~10 setup/upload. Actions
+    # 20 (deep jest) + 10 (quarantine) + 240 (Stryker) + ~10 setup/upload. Actions
     # minutes are free on these public repos; the step caps are what matter.
-    timeout-minutes: 135
+    timeout-minutes: 285
     env:
       # The JS suites test PRODUCT behaviour, never capture mode. QA_MODE is a
       # real branch in app code (src/qa/qaMode.ts); when these steps lived in
@@ -176,13 +176,15 @@ jobs:
 
       # Stryker incremental — "test the tests." Nightly-class by design (a full
       # run is unaffordable). Survivors are a work queue, never a gate; skipped
-      # cleanly when the app hasn't adopted mutation testing. The 90 min cap
-      # leaves room for grocery-list's measured ~64 min run to FINISH, so its
-      # incremental state converges instead of being killed every night; with
-      # the device suite in its own job, a long mutation run costs nothing else.
+      # cleanly when the app hasn't adopted mutation testing. grocery-list's run
+      # took ~64 min on the macOS runner but still hit a 90 min cap on
+      # ubuntu-latest (2026-12-13 proving run: 566 mutants, 2 runner processes),
+      # so the cap is 240 — with the device suite in its own job, a long
+      # mutation run costs nothing else, and a run that FINISHES is the only kind
+      # that writes a usable report.
       - name: Stryker incremental (mutation)
         continue-on-error: true
-        timeout-minutes: 90
+        timeout-minutes: 240
         run: |
           if [ -f stryker.config.json ]; then
             npx stryker run --incremental || true
