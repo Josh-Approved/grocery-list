@@ -194,14 +194,26 @@ async function buildArtifact() {
   // Best-effort — never fails the build.
   if (platform === 'ios' && !dry) refreshPodIndex();
   await withHeavyLock(`capture:${path.basename(appDir)}:${platform}`, () => {
-    run(`build — eas build --local (${platform}, QA_MODE)`, 'eas', [
-      'build', '--platform', platform, '--profile', 'preview', '--local',
-      '--non-interactive', '--output', outPath,
-    ], { env: {
-      EXPO_PUBLIC_QA_MODE: '1',
-      EAS_LOCAL_BUILD_WORKINGDIR: workingdir,
-      GRADLE_OPTS: `-Xmx${concurrency().gradleJvmMaxMB}m -XX:MaxMetaspaceSize=1g`,
-    } });
+    try {
+      run(`build — eas build --local (${platform}, QA_MODE)`, 'eas', [
+        'build', '--platform', platform, '--profile', 'preview', '--local',
+        '--non-interactive', '--output', outPath,
+      ], { env: {
+        EXPO_PUBLIC_QA_MODE: '1',
+        EAS_LOCAL_BUILD_WORKINGDIR: workingdir,
+        GRADLE_OPTS: `-Xmx${concurrency().gradleJvmMaxMB}m -XX:MaxMetaspaceSize=1g`,
+      } });
+    } finally {
+      // Still inside the heavy lock, so no other build owns a daemon right now.
+      // On the low-RAM mini the daemon this build left behind (pass or fail)
+      // would otherwise starve the next emulator boot (~5 GB on 2026-09-08).
+      if (platform === 'android' && !dry && concurrency().stopGradleAfterBuild) {
+        const k = spawnSync('pkill', ['-f', 'GradleDaemon'], { encoding: 'utf8', timeout: 30000 });
+        console.log(k.status === 0
+          ? '› build — stopped the leftover Gradle daemon (low-RAM machine)'
+          : '› build — no leftover Gradle daemon to stop');
+      }
+    }
   });
   if (!dry) fs.writeFileSync(hashPath, hash + '\n');
   return outPath;

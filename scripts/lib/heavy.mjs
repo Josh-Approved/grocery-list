@@ -142,6 +142,10 @@ export function concurrency(profile = machineProfile()) {
       emulatorNoWindow: true,
       gradleWorkers: 2,
       gradleJvmMaxMB: 2048, // caps capture.mjs's hardcoded -Xmx4g on the 8 GB mini
+      // The Gradle daemon outlives `eas build --local` holding GBs of RSS, and
+      // the next emulator boot then dies of memory pressure with no usable
+      // error (2026-09-08, ticket gradle-daemon-starves-emulator).
+      stopGradleAfterBuild: true,
       metroWorkers: 2,
     };
   }
@@ -153,6 +157,7 @@ export function concurrency(profile = machineProfile()) {
     emulatorNoWindow: false,
     gradleWorkers: 0,
     gradleJvmMaxMB: 4096,
+    stopGradleAfterBuild: false,
     metroWorkers: 0,
   };
 }
