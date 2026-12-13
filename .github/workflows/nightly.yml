@@ -22,14 +22,15 @@ name: Nightly deep suites
 # decision ever reaches the Josh Block; a nightly red never emits one directly.)
 #
 # ── WHAT RUNS ────────────────────────────────────────────────────────────────
-#   macOS job (iOS sim):  full Maestro (journeys + state-survival subflows)
-#                         + intent-fuzz numRuns:2000 (FUZZ_PROFILE=nightly)
+#   JS job (Linux):       intent-fuzz numRuns:2000 (FUZZ_PROFILE=nightly)
 #                         + regression replay (rides npm test) + Stryker
-#                         incremental.
+#                         incremental — its own job and budget, so mutation
+#                         never competes with a device suite.
+#   macOS job (iOS sim):  full Maestro (journeys + state-survival subflows).
 #   Android job:          pinned API 31 via reactivecircus/android-emulator-runner
 #                         with AVD snapshot cache + one retry-on-boot-failure;
 #                         full Maestro + state-survival + bounded monkey.
-#   Both:                 quarantined tests run in their OWN non-blocking step
+#   JS job also:          quarantined tests run in their OWN non-blocking step
 #                         (QUARANTINE_MODE=run) so T0's reinstatement counter
 #                         still gets the signal even while they're excluded from
 #                         the blocking path.
@@ -101,39 +102,130 @@ jobs:
             echo "xcode=26.2.0" >> "$GITHUB_OUTPUT"
           fi
 
+  # ── THE DEEP JS SUITES — their own Linux job (ticket nightly-split-js-suites-off-macos) ──
+  # Deep jest, the quarantine sweep and Stryker are platform-agnostic, and they
+  # used to run at the top of ios-nightly, where they competed with the EAS
+  # build and the simulator suite for one job budget. Mutation grows with the
+  # app and the device suite does not, so the JS half kept eating the device
+  # half: grocery-list's Stryker needs ~64 min, which either guillotined the iOS
+  # verdict or (once capped at 30) killed mutation every night so its incremental
+  # state never converged. Split out, each half gets its own budget and neither
+  # can starve the other. The artifacts this job uploads (defect-intake,
+  # test-run.json, regressions, JUnit, mutation report) are the SAME files
+  # ios-nightly used to upload: nightly-digest downloads every artifact of the
+  # run and folds those files in by filename, whatever the artifact is called,
+  # and its platform verdicts key off the job names ios-nightly / android-nightly,
+  # which this job deliberately does not match.
+  js-nightly:
+    needs: detect
+    if: needs.detect.outputs.is-rn == 'true'
+    runs-on: ubuntu-latest
+    # 20 (deep jest) + 10 (quarantine) + 90 (Stryker) + ~10 setup/upload. Actions
+    # minutes are free on these public repos; the step caps are what matter.
+    timeout-minutes: 135
+    env:
+      # The JS suites test PRODUCT behaviour, never capture mode. QA_MODE is a
+      # real branch in app code (src/qa/qaMode.ts); when these steps lived in
+      # ios-nightly they inherited its job-level '1' and the defect-reporter
+      # filed capture behaviour as product defects every night
+      # (home-maintenance-20260908-1 / -2). Pinned here for the whole job.
+      EXPO_PUBLIC_QA_MODE: '0'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - name: npm ci
+        run: npm ci
+
+      # intent-fuzz numRuns:2000 (FUZZ_PROFILE=nightly) + regression replay (both
+      # ride jest) + the trust-core unit tests. Non-blocking: a counterexample is
+      # crystallized into qa/regressions/ and filed to qa/defect-intake.jsonl by
+      # the harness / defect-reporter — the digest ingests it; it never reds a ship.
+      # continue-on-error means a cap ends the STEP, never the job.
+      - name: Deep jest — intent-fuzz (nightly 2000) + regression replay + trust core
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          FUZZ_PROFILE: nightly
+          JEST_JUNIT_OUTPUT_DIR: test-results
+          JEST_JUNIT_OUTPUT_NAME: jest-nightly.xml
+        run: |
+          mkdir -p test-results
+          npm install --no-save jest-junit
+          # Explicit reporter list = default + JUnit + the synced defect-reporter
+          # (rides this template via the `qa` sync module). Overriding --reporters
+          # replaces the config's reporters but NOT setupFilesAfterEnv, so the
+          # quarantine.setup.cjs blocking-skip still applies (quarantined tests get
+          # their own run below).
+          REPORTERS="--reporters=default --reporters=jest-junit"
+          if [ -f qa/defect-reporter.cjs ]; then REPORTERS="$REPORTERS --reporters=<rootDir>/qa/defect-reporter.cjs"; fi
+          npx jest --ci $REPORTERS --passWithNoTests
+
+      # The flake set is EXCLUDED from every blocking run; this is the non-blocking
+      # sweep that keeps it running (QUARANTINE_MODE=run), so T0's flaky.mjs sweep
+      # gathers the green-counter that eventually reinstates a test. Zero effect
+      # when the quarantine list is empty.
+      - name: Quarantined tests (non-blocking signal for T0)
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          QUARANTINE_MODE: run
+        run: npx jest --ci --passWithNoTests || true
+
+      # Stryker incremental — "test the tests." Nightly-class by design (a full
+      # run is unaffordable). Survivors are a work queue, never a gate; skipped
+      # cleanly when the app hasn't adopted mutation testing. The 90 min cap
+      # leaves room for grocery-list's measured ~64 min run to FINISH, so its
+      # incremental state converges instead of being killed every night; with
+      # the device suite in its own job, a long mutation run costs nothing else.
+      - name: Stryker incremental (mutation)
+        continue-on-error: true
+        timeout-minutes: 90
+        run: |
+          if [ -f stryker.config.json ]; then
+            npx stryker run --incremental || true
+          else
+            echo "no stryker.config.json — app has not adopted mutation testing (sync.mjs mutation)"
+          fi
+
+      - name: Upload JS nightly artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nightly-js
+          include-hidden-files: true
+          if-no-files-found: ignore
+          path: |
+            test-results/
+            qa/defect-intake.jsonl
+            qa/test-run.json
+            qa/regressions/
+            reports/mutation/
+
   ios-nightly:
     needs: detect
     if: needs.detect.outputs.is-rn == 'true' && needs.detect.outputs.has-flow == 'true'
     # Image + Xcode are derived from the app's Expo SDK in `detect`.
     runs-on: ${{ needs.detect.outputs.macos-runner }}
-    # THE DEVICE SUITE MUST ALWAYS GET ITS TIME. This job runs two unrelated
-    # things back to back: the platform-agnostic JS suites (deep jest, quarantine
-    # sweep, mutation) and then the iOS simulator suite — and the JS half grows
-    # with the app while the device half does not. On 2026-09-08 grocery-list's
-    # Stryker step ran 64 min of a 90 min job, so the EAS build was guillotined
-    # and the device suite never ran at all: 10 nights in a row with no iOS
-    # verdict (packing-list the same, 51 min of mutation). A job that dies has
-    # NO result, which reads as "absent", not "red" — worse than a failure.
+    # THE DEVICE SUITE MUST ALWAYS GET ITS TIME. This job is ONLY the iOS
+    # simulator suite; the JS suites (deep jest, quarantine, Stryker) moved to
+    # js-nightly above so mutation can never eat the device budget again (ticket
+    # nightly-split-js-suites-off-macos). History: on 2026-09-08 grocery-list's
+    # Stryker ran 64 min of a 90 min job here, the EAS build was guillotined and
+    # the device suite never ran — 10 nights with no iOS verdict.
     #
-    # THE ARITHMETIC, done honestly (corrected 2026-09-18). The 90 -> 120 raise
-    # assumed a "~50 min" device half; it is not. Measured on grocery-list's
-    # 2026-09-18 green run: setup ~5, deep jest 4, quarantine 1, Stryker 30 (it
-    # hits its own cap every night), EAS build 49, sim boot 5, install/compile 2,
-    # Maestro 4, state-survival 17, upload 1 — 1h54m against a 120 min ceiling.
-    # Six minutes of headroom is not headroom, and grocery-list duly lost 2 of
-    # its last 10 nights to the job timeout (cancelled at 2h0m, no iOS verdict).
-    # So: JS half capped at 20 + 10 + 30 = 60, device half's two long poles
-    # capped below (build 65 + survival 25), job budget 150. Actions minutes are
-    # free on these public repos, so the ceiling costs nothing on a normal
-    # ~50-115 min night. The step caps matter more than the job cap: a step that
-    # times out names ITSELF and lets the rest of the suite run, where a job
-    # that times out silently deletes the whole night. If you add a step here,
-    # give it a cap and re-do this arithmetic.
-    #
-    # The structural fix — move the JS suites off the macOS job entirely so
-    # mutation stops competing with the device suite — is factory ticket
-    # nightly-split-js-suites-off-macos. This is the headroom until then.
-    timeout-minutes: 150
+    # THE ARITHMETIC (re-done 2026-12-13 for the split). Measured on
+    # grocery-list's 2026-09-18 green run, device half only: setup ~5, EAS build
+    # 49, sim boot 5, install/compile 2, Maestro 4, state-survival 17, upload 1
+    # = ~83 min. The two long poles are capped below (build 65 + survival 25), so
+    # the worst capped night is ~110; 120 leaves headroom. Actions minutes are
+    # free on these public repos. The step caps matter more than the job cap: a
+    # step that times out names ITSELF and lets the rest of the suite run, where
+    # a job that times out silently deletes the whole night. If you add a step
+    # here, give it a cap and re-do this arithmetic.
+    timeout-minutes: 120
     env:
       EXPO_PUBLIC_QA_MODE: '1'
       MAESTRO_DRIVER_STARTUP_TIMEOUT: '300000'
@@ -155,78 +247,6 @@ jobs:
           xcode-version: ${{ needs.detect.outputs.xcode }}
       - name: npm ci
         run: npm ci
-
-      # ── The deep JS suites (platform-agnostic; run once, on the macOS job) ──
-      # intent-fuzz numRuns:2000 (FUZZ_PROFILE=nightly) + regression replay (both
-      # ride jest) + the trust-core unit tests. Non-blocking: a counterexample is
-      # crystallized into qa/regressions/ and filed to qa/defect-intake.jsonl by
-      # the harness / defect-reporter — the digest ingests it; it never reds a ship.
-      # Capped so a slow suite yields to the device half rather than eating it
-      # (see the job-level note). continue-on-error means the cap ends the STEP,
-      # never the job.
-      #
-      # EVERY JS STEP BELOW MUST PIN EXPO_PUBLIC_QA_MODE: '0'. The job-level env
-      # sets it to '1' for the DEVICE half — that flag is what makes the capture
-      # build boot deterministic fixtures — but env at job level is inherited by
-      # every step, so the JS suites were running the unit tests in capture mode.
-      # QA_MODE is a REAL BRANCH in app code (src/qa/qaMode.ts; the shell, the
-      # stores and the reminder adapter all short-circuit under it), so the trust
-      # core was asserting against capture behaviour instead of product
-      # behaviour — and the defect-reporter filed the difference as a product
-      # defect every single night (home-maintenance-20260908-1 / -2: the
-      # permission-ask contract, where the tests and the code were both correct
-      # and only the environment was wrong). Pin it at STEP level rather than
-      # moving the job-level env down, so the device half stays untouched.
-      - name: Deep jest — intent-fuzz (nightly 2000) + regression replay + trust core
-        continue-on-error: true
-        timeout-minutes: 20
-        env:
-          EXPO_PUBLIC_QA_MODE: '0'
-          FUZZ_PROFILE: nightly
-          JEST_JUNIT_OUTPUT_DIR: test-results
-          JEST_JUNIT_OUTPUT_NAME: jest-nightly-ios.xml
-        run: |
-          mkdir -p test-results
-          npm install --no-save jest-junit
-          # Explicit reporter list = default + JUnit + the synced defect-reporter
-          # (rides this template via the `qa` sync module). Overriding --reporters
-          # replaces the config's reporters but NOT setupFilesAfterEnv, so the
-          # quarantine.setup.cjs blocking-skip still applies (quarantined tests get
-          # their own run below).
-          REPORTERS="--reporters=default --reporters=jest-junit"
-          if [ -f qa/defect-reporter.cjs ]; then REPORTERS="$REPORTERS --reporters=<rootDir>/qa/defect-reporter.cjs"; fi
-          npx jest --ci $REPORTERS --passWithNoTests
-
-      # The flake set is EXCLUDED from every blocking run; this is the non-blocking
-      # sweep that keeps it running (QUARANTINE_MODE=run), so T0's flaky.mjs sweep
-      # gathers the green-counter that eventually reinstates a test. Zero effect
-      # when the quarantine list is empty.
-      - name: Quarantined tests (non-blocking signal for T0)
-        continue-on-error: true
-        timeout-minutes: 10
-        env:
-          EXPO_PUBLIC_QA_MODE: '0'
-          QUARANTINE_MODE: run
-        run: npx jest --ci --passWithNoTests || true
-
-      # Stryker incremental — "test the tests." Nightly-class by design (a full
-      # run is unaffordable). Survivors are a work queue, never a gate; skipped
-      # cleanly when the app hasn't adopted mutation testing.
-      # The 30 min cap is the one that matters: mutation cost grows with the app
-      # and it sits directly upstream of the device suite. A capped run still
-      # writes whatever incremental progress it made; a run that eats the job
-      # costs us the whole night's iOS verdict.
-      - name: Stryker incremental (mutation)
-        continue-on-error: true
-        timeout-minutes: 30
-        env:
-          EXPO_PUBLIC_QA_MODE: '0'
-        run: |
-          if [ -f stryker.config.json ]; then
-            npx stryker run --incremental || true
-          else
-            echo "no stryker.config.json — app has not adopted mutation testing (sync.mjs mutation)"
-          fi
 
       # ── The iOS sim device suite ──
       - name: Setup Expo + EAS CLI
@@ -344,12 +364,9 @@ jobs:
           name: nightly-ios
           include-hidden-files: true
           path: |
-            test-results/
             qa/defect-intake.jsonl
-            qa/test-run.json
             qa/regressions/
             qa/captures/ios/
-            reports/mutation/
             maestro-debug-ios/
 
   android-nightly:
