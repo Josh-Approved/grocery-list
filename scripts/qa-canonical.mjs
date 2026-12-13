@@ -3242,6 +3242,43 @@ const ruleEmptyStatePresent = () => {
   return pass(id, 'Every list surface renders an empty state');
 };
 
+// ---------- ux/list-footer-pinned ----------
+//
+// FlatList/SectionList wrap ListFooterComponent in a cell of their own, only as
+// tall as the footer, so the canonical `marginTop: 'auto'` footer holder has
+// nothing to push against: on a short list the Support / Send feedback footer
+// sits right under the last row and a FAB lifted by footerHeight hangs
+// mid-screen (home-maintenance, Josh 2026-11-29; defect home-maintenance-20261129-2).
+// The fix is `ListFooterComponentStyle={{ flexGrow: 1, justifyContent: 'flex-end' }}`
+// on the list. Pure core (self-tested): null when the file hands no funding
+// footer to a list, true when it does with no ListFooterComponentStyle.
+const detectUnpinnedListFooter = (code) => {
+  if (!/\bListFooterComponent\s*=\s*\{/.test(code)) return null;
+  if (!/<\s*FundingFooter\b|marginTop\s*:\s*['"]auto['"]/.test(code)) return null;
+  return !/\bListFooterComponentStyle\b/.test(code);
+};
+
+const ruleListFooterPinned = () => {
+  const id = 'ux/list-footer-pinned';
+  if (surface !== 'rn') return skip(id, 'Not an RN app');
+  if (ruleSkipsAll(id)) return skip(id, 'Disabled via qa/baseline.json "ux/list-footer-pinned/skip"');
+  const files = srcSourceFiles().filter((f) => !/[\\/]__tests__[\\/]/.test(f));
+  if (!files.length) return skip(id, 'No src/ source files');
+  const hits = [];
+  for (const f of files) {
+    const rel = relative(appDir, f);
+    if (ruleSkipsFile(id, rel)) continue;
+    const raw = readText(f);
+    if (raw && detectUnpinnedListFooter(stripComments(raw)) === true) {
+      hits.push(`${rel}: hands the support footer to a list as ListFooterComponent with no ListFooterComponentStyle — add { flexGrow: 1, justifyContent: 'flex-end' } or it sits under the last row on a short list`);
+    }
+  }
+  if (hits.length) {
+    return uxWarn(id, "List footer not pinned — a FlatList/SectionList's footer cell needs ListFooterComponentStyle to reach the bottom of a short list", hits);
+  }
+  return pass(id, 'Every list-hosted support footer is pinned to the bottom');
+};
+
 // ---------- ux/fab-footer-clearance ----------
 //
 // App-shell geometry invariant. On a screen that lifts a floating action button
@@ -3920,6 +3957,7 @@ const CANONICAL_RULES = [
   rulePackageJsonNoAnalytics,
   ruleNoIosOnlyImports,
   ruleNoAlertPrompt,
+  ruleListFooterPinned,
   rulePaneFocus,
   ruleOneNativeHandler,
   ruleKeepCuePlayers,
@@ -4013,6 +4051,19 @@ const sym = {
 function runSelfTest() {
   let failed = 0;
   const assert = (cond, msg) => { if (!cond) { failed++; console.error(`  ✗ ${msg}`); } else console.log(`  ✓ ${msg}`); };
+
+  // ux/list-footer-pinned (home-maintenance 2026-11-29)
+  {
+    const holder = "const s = StyleSheet.create({ footerHolder: { marginTop: 'auto' } });";
+    assert(detectUnpinnedListFooter(`<FlatList data={d} ListFooterComponent={<View style={s.footerHolder}><FundingFooter /></View>} />\n${holder}`) === true,
+      'list-footer-pinned: a funding footer handed to a list with no ListFooterComponentStyle is flagged');
+    assert(detectUnpinnedListFooter(`<FlatList ListFooterComponentStyle={s.fill} ListFooterComponent={<FundingFooter />} />`) === false,
+      'list-footer-pinned: ListFooterComponentStyle clears it');
+    assert(detectUnpinnedListFooter(`<ScrollView><View style={s.footerHolder}><FundingFooter /></View></ScrollView>\n${holder}`) === null,
+      'list-footer-pinned: a ScrollView footer is not applicable');
+    assert(detectUnpinnedListFooter(`<FlatList ListFooterComponent={<Text>end</Text>} />`) === null,
+      'list-footer-pinned: a list footer that is not the support footer is not applicable');
+  }
 
   // test/edge-inset-screens (the 2026-10 workout-timer Sounds card)
   {

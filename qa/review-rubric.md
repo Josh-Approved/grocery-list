@@ -27,7 +27,10 @@ basics, judged here from the affordances a still actually shows.
 5. **Dark-mode contrast** — in `*-dark-*` cells, text or icons that wash out
    against the background; hairlines that vanish; an element stuck in light theme.
 6. **Large-font layout** — in `*-f1.3-*` cells, broken wrapping, overlapping rows,
-   a button whose label overflows its box.
+   a button whose label overflows its box. A word split across two lines
+   ("Swimsui/t") is always a finding: a row carrying a name plus trailing controls
+   (stepper, pill) must give the name its own line at large text (packing-list
+   trip items, 2026-11).
 7. **Edge crowding** — text or an icon touching, or nearly touching, the inner
    edge of its card, sheet, row or button: a label flush against a card's left
    border, a chevron against its right one, a button label with no side room.

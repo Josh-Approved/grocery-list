@@ -81,6 +81,7 @@ import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { withHeavyLock } from '../lib/heavy.mjs';
 import { resolveAppDir } from './app-dir.mjs';
+import { sourceHash } from './source-hash.mjs';
 
 const FACTORY_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..');
 const HERE = path.dirname(new URL(import.meta.url).pathname);
@@ -358,6 +359,39 @@ export function upgradeReportFor(report, platform) {
   if (!report || typeof report !== 'object') return null;
   if (report.platforms && typeof report.platforms === 'object') return report.platforms[platform] || null;
   return report.platform === platform ? report : null;
+}
+
+/** THE PORTABLE VERDICT (ticket upgrade-cert-evidence-local-only, 2026-12-13).
+ *  qa/upgrade-report.json and the qa/released/ binaries are local-only, so a
+ *  green upgrade run existed on exactly one machine and `upgrade/enforce` could
+ *  never be turned on: every other host would read "enforced but no run
+ *  recorded" and halt a ship on bookkeeping. qa/upgrade-verdict.json is the
+ *  small COMMITTED record of the same result, one entry per platform, bound to
+ *  the code it describes by `sourceHash` (scripts/qa/source-hash.mjs: src/** +
+ *  app.json/package files, never qa/upgrade-verdict.json itself, so committing
+ *  the verdict does not stale it). `headSha` and the two binary digests are the
+ *  audit trail; the binaries themselves stay untracked. run-qa reads THIS file
+ *  for the gate and treats an entry whose sourceHash no longer matches as
+ *  "not run on this code" (skip), never as a pass. Pure. */
+export function verdictEntry(report, binding = {}) {
+  return {
+    ok: report.ok === true,
+    status: report.status || null,
+    verdict: report.verdict || null,
+    oldSource: report.oldSource || null,
+    sourceHash: binding.sourceHash || null,
+    headSha: binding.headSha || null,
+    oldDigest: binding.oldDigest || null,
+    headDigest: binding.headDigest || null,
+    ranAt: binding.ranAt || null,
+  };
+}
+
+/** Merge one platform's entry into the committed verdict file (pure). */
+export function mergeVerdict(existing, app, platform, entry) {
+  const platforms = (existing && existing.platforms && typeof existing.platforms === 'object') ? { ...existing.platforms } : {};
+  platforms[platform] = entry;
+  return { schema: 1, app, platforms };
 }
 
 /** Available KiB from `df` output (the 4th column of the first data row), or
@@ -659,6 +693,19 @@ function selfTest() {
   ok(upgradeReportFor(iosFail, 'ios') === iosFail && upgradeReportFor(iosFail, 'android') === null, 'upgradeReportFor reads the old flat shape by platform');
   ok(upgradeReportFor(null, 'ios') === null, 'upgradeReportFor tolerates no report');
 
+  // portable verdict (ticket upgrade-cert-evidence-local-only)
+  {
+    const e = verdictEntry({ ok: true, status: 'pass', verdict: 'data survived', oldSource: 'released', app: 'a', platform: 'ios' },
+      { sourceHash: 'h1', headSha: 's1', oldDigest: 'o', headDigest: 'n', ranAt: 't' });
+    ok(e.ok === true && e.sourceHash === 'h1' && e.oldDigest === 'o' && e.headDigest === 'n' && e.headSha === 's1',
+      'verdictEntry carries the pass, the source binding and both digests');
+    ok(verdictEntry({ ok: 'yes' }).ok === false, 'verdictEntry: only a literal true is a pass');
+    const v1 = mergeVerdict(null, 'a', 'ios', e);
+    const v2 = mergeVerdict(v1, 'a', 'android', { ...e, ok: false });
+    ok(v2.platforms.ios.ok === true && v2.platforms.android.ok === false && v2.schema === 1,
+      'mergeVerdict keeps one entry per platform (a second platform never erases the first)');
+    ok(mergeVerdict(v2, 'a', 'ios', { ...e, ok: false }).platforms.ios.ok === false, 'mergeVerdict: a re-run replaces that platform');
+  }
   console.log(`\nupgrade-test self-test: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 }
@@ -677,8 +724,9 @@ function sh(label, cmd, argv, opts = {}) {
 /** Write the compact report run-qa's `upgrade` tier reads (mirrors
  *  qa/e2e-sync-report.json / qa/matrix-report.json). Never throws. Skips writing
  *  a report for fault-injected proof runs (they're not a real gate signal). */
-function writeReport(appDir, report) {
+function writeReport(appDir, report, binding = {}) {
   if (report.faultInjected) return;
+  writeVerdict(appDir, report, binding);
   try {
     const p = path.join(appDir, 'qa', 'upgrade-report.json');
     fs.mkdirSync(path.dirname(p), { recursive: true });
@@ -691,6 +739,25 @@ function writeReport(appDir, report) {
     try { existing = JSON.parse(fs.readFileSync(p, 'utf8')); } catch { existing = null; }
     const merged = mergePlatformReport(existing, { ...report, ranAt: new Date().toISOString() });
     fs.writeFileSync(p, JSON.stringify(merged, null, 2) + '\n');
+  } catch { /* best-effort */ }
+}
+
+/** Write the committed, portable twin of the report (see verdictEntry). Never
+ *  throws; a fault-injected proof run never reaches here (writeReport returns
+ *  first). The caller commits it with the app. */
+function writeVerdict(appDir, report, binding) {
+  try {
+    const p = path.join(appDir, 'qa', 'upgrade-verdict.json');
+    let existing = null;
+    try { existing = JSON.parse(fs.readFileSync(p, 'utf8')); } catch { existing = null; }
+    let srcHash = null;
+    try { srcHash = sourceHash(appDir); } catch { srcHash = null; }
+    let sha = null;
+    try { sha = spawnSync('git', ['-C', appDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim() || null; } catch { sha = null; }
+    const entry = verdictEntry(report, { ...binding, sourceHash: srcHash, headSha: sha, ranAt: new Date().toISOString() });
+    const merged = mergeVerdict(existing, report.app, report.platform, entry);
+    fs.writeFileSync(p, JSON.stringify(merged, null, 2) + '\n');
+    console.log(`  portable verdict → qa/upgrade-verdict.json (${report.platform}: ${entry.ok ? 'pass' : 'fail'}) — commit it with the app`);
   } catch { /* best-effort */ }
 }
 
@@ -902,11 +969,11 @@ async function main() {
   }
 
   // Refuse a same-build-over-itself run rather than certify it. See sameBuildVerdict.
+  const digests = { oldDigest: null, headDigest: null };
   if (!dry) {
-    const pair = sameBuildVerdict({
-      oldDigest: fileDigest(oldPick.path),
-      headDigest: fileDigest(headArtifact),
-    });
+    digests.oldDigest = fileDigest(oldPick.path);
+    digests.headDigest = fileDigest(headArtifact);
+    const pair = sameBuildVerdict(digests);
     if (pair.same) {
       skip(`the released slot and the HEAD build are the SAME BINARY for ${app} (${platform}) — ` +
         `qa/released/${platform}.${ext} is byte-identical to ${path.relative(appDir, headArtifact)}, so this would install a build over itself ` +
@@ -1021,7 +1088,7 @@ async function main() {
     ...(pv ? { pressure: { status: pv.status, verdict: pv.reason, plan: pressure.plan } } : {}) };
 
   if (v.ok && (!pv || pv.ok)) {
-    writeReport(appDir, baseReport);
+    writeReport(appDir, baseReport, digests);
     console.log(`\n✓ upgrade-test: ${app} (${platform}) — ${v.reason}${fault ? ' [UNEXPECTED: a fault was injected but data survived — check the fault]' : ''}.`);
     if (pv) console.log(`✓ storage pressure: ${pv.reason}.`);
     process.exit(0);
@@ -1032,7 +1099,7 @@ async function main() {
   // pressure 'error' is inconclusive (exit 2, nothing filed), a pressure 'fail'
   // is a real product finding against HEAD.
   if (v.ok && pv && !pv.ok) {
-    writeReport(appDir, baseReport);
+    writeReport(appDir, baseReport, digests);
     if (pv.status === 'error') {
       console.error(`\n∅ upgrade-test: ${app} (${platform}) upgraded cleanly, but the storage-pressure run was INCONCLUSIVE — ${pv.reason}`);
       process.exit(2);
@@ -1082,7 +1149,7 @@ async function main() {
     process.exit(2);
   }
 
-  writeReport(appDir, { ...baseReport, artifact: relLog });
+  writeReport(appDir, { ...baseReport, artifact: relLog }, digests);
 
   console.error(`\n✗ upgrade-test: ${app} (${platform}) LOST DATA across the upgrade — ${v.reason}. Artifact → ${relLog}`);
 

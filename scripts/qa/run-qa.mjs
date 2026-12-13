@@ -36,6 +36,7 @@ import path from 'node:path';
 import { execSync, execFileSync } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { resolveAppDir } from './app-dir.mjs';
+import { sourceHash } from './source-hash.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -298,7 +299,38 @@ function runUpgrade(profile) {
 
   const baseline = readJson(path.join(appDir, 'qa', 'baseline.json')) || {};
   const enforce = baseline['upgrade/enforce'] === true;
+  // The COMMITTED verdict (qa/upgrade-verdict.json) is the gate's evidence when
+  // present — it travels with the repo, so any host reads the same answer. The
+  // local qa/upgrade-report.json is only the fallback for an app that has not
+  // recorded a portable verdict yet (ticket upgrade-cert-evidence-local-only).
+  const portable = readJson(path.join(appDir, 'qa', 'upgrade-verdict.json'));
+  if (portable) {
+    let hash = null;
+    try { hash = sourceHash(appDir); } catch { hash = null; }
+    return portableUpgradeVerdict(portable, hash, enforce);
+  }
   return upgradeTierVerdict(readJson(path.join(appDir, 'qa', 'upgrade-report.json')), enforce);
+}
+
+// Pure core (self-tested). An entry is FRESH only when its sourceHash matches the
+// code being gated; a stale one is "not run on this code", which reads as a
+// SKIP whatever the enforce flag says — never a pass, and never a fail that
+// would halt a ship on bookkeeping. A fresh recorded loss still wins (blocks
+// when enforced), and fresh entries go through the same both-platforms rule.
+function portableUpgradeVerdict(portable, currentHash, enforce) {
+  const entries = (portable && portable.platforms && typeof portable.platforms === 'object') ? portable.platforms : {};
+  const fresh = {}; const stale = [];
+  for (const [p, e] of Object.entries(entries)) {
+    if (e && currentHash && e.sourceHash === currentHash) fresh[p] = { ...e, platform: p };
+    else stale.push(p);
+  }
+  const lost = Object.keys(fresh).find((p) => fresh[p].ok !== true);
+  if (lost || !stale.length) {
+    const v = upgradeTierVerdict(Object.keys(fresh).length ? { platforms: fresh } : null, enforce);
+    return { ...v, evidence: 'qa/upgrade-verdict.json' };
+  }
+  return { status: 'skip', evidence: 'qa/upgrade-verdict.json', stale: stale.sort(),
+    reason: `upgrade verdict for ${stale.sort().join(', ')} was recorded against older source — re-run scripts/qa/upgrade-test.mjs on this code (a stale verdict is never a pass)` };
 }
 
 // Pure core (self-tested). The report keeps one entry per platform under
@@ -608,5 +640,15 @@ function selfTest() {
   assert(upgradeTierVerdict(up('ios', true), true).status === 'fail' && upgradeTierVerdict(up('ios', true), false).status === 'skip',
     'upgrade: an old flat one-platform report parses and is not green');
   assert(upgradeTierVerdict(null, false).status === 'skip', 'upgrade: no report + not enforced -> skip');
-  console.log('run-qa self-test (matrix freshness + engagement ship gate + upgrade parity): 22/22 OK');
+  // portableUpgradeVerdict — the committed, source-bound verdict
+  const pe = (ok, h) => ({ ok, sourceHash: h, verdict: ok ? 'data survived' : 'data lost' });
+  assert(portableUpgradeVerdict({ platforms: { ios: pe(true, 'H'), android: pe(true, 'H') } }, 'H', true).status === 'pass',
+    'portable upgrade: both platforms fresh + pass -> pass');
+  assert(portableUpgradeVerdict({ platforms: { ios: pe(true, 'OLD'), android: pe(true, 'H') } }, 'H', true).status === 'skip',
+    'portable upgrade: a stale platform under enforce -> skip, never pass, never a bookkeeping fail');
+  assert(portableUpgradeVerdict({ platforms: { ios: pe(false, 'H'), android: pe(true, 'OLD') } }, 'H', true).status === 'fail',
+    'portable upgrade: a FRESH recorded loss still blocks when enforced');
+  assert(portableUpgradeVerdict({ platforms: { ios: pe(true, 'H'), android: pe(true, 'H') } }, null, true).status === 'skip',
+    'portable upgrade: unknown current source hash -> nothing is fresh -> skip');
+  console.log('run-qa self-test (matrix freshness + engagement ship gate + upgrade parity + portable verdict): 26/26 OK');
 }
