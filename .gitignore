@@ -52,3 +52,7 @@ google-play-key.json
 
 # StrykerJS sandbox — a crashed mutation run leaves a full copy of the app here
 .stryker-tmp/
+
+# Monkey chaos-run logs (per-run artifacts; the tracked fixtures in
+# qa/regressions/ are the minimized *.json repros, never these logs)
+qa/regressions/*.log
