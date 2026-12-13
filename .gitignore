@@ -49,3 +49,6 @@ build-*.log
 submit-*.log
 /build/
 google-play-key.json
+
+# StrykerJS sandbox — a crashed mutation run leaves a full copy of the app here
+.stryker-tmp/
