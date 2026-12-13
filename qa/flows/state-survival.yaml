@@ -38,6 +38,9 @@ appId: com.joshapproved.grocerylist
 - tapOn:
     id: "addSheetDone"
     retryTapIfNoChange: true
+- scrollUntilVisible:
+    element: { text: "Avocado" }
+    direction: DOWN
 - assertVisible: { text: "Avocado" }
 - waitForAnimationToEnd:
     timeout: 1500
@@ -64,4 +67,7 @@ appId: com.joshapproved.grocerylist
 - extendedWaitUntil:
     visible: { text: "Bananas" }
     timeout: 10000
+- scrollUntilVisible:
+    element: { text: "Avocado" }
+    direction: DOWN
 - assertVisible: { text: "Avocado" }

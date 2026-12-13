@@ -88,7 +88,7 @@
     }
   ],
   "survival": {
-    "$comment": "T4 chaos net — state-survival subflow (compiles to qa/flows/state-survival.yaml, run in the full profile + nightly, NOT per-PR). Core mutating action = add an item; then REAL process death (killApp on Android, stopApp on iOS); then relaunch keeping state and re-open the list. The intent oracle: the item added before the kill is still on the list after it — the 'app killed mid-write' regime Josh reported. Reuses @added-item (Avocado); the leading assertNot proves it wasn't there to begin with, so the post-kill assert can only pass if the write persisted through the kill.",
+    "$comment": "T4 chaos net — state-survival subflow (compiles to qa/flows/state-survival.yaml, run in the full profile + nightly, NOT per-PR). Core mutating action = add an item; then REAL process death (killApp on Android, stopApp on iOS); then relaunch keeping state and re-open the list. The intent oracle: the item added before the kill is still on the list after it — the 'app killed mid-write' regime Josh reported. Reuses @added-item (Avocado); the leading assertNot proves it wasn't there to begin with, so the post-kill assert can only pass if the write persisted through the kill. BOTH asserts on @added-item scrollUntilVisible FIRST (2026-12-13, ticket survival-flow-bare-assert-scroll): a new item lands in its aisle section, which can sit below the fold on a phone, and a bare assert reads an off-screen row as lost state before the app is ever killed — the harness bug proven in packing-list (52e1178) and tally (2077b22). The leading assertNot needs no scroll: nothing named Avocado exists yet. No waitFor and no assert may name an anchor a later step has to scroll to.",
     "steps": [
       {
         "waitFor": "@home-title",
@@ -128,6 +128,9 @@
         "tap": "@sheet-done"
       },
       {
+        "scrollUntilVisible": "@added-item"
+      },
+      {
         "assert": "@added-item"
       },
       {
@@ -149,6 +152,9 @@
       {
         "waitFor": "@first-item",
         "timeout": 10000
+      },
+      {
+        "scrollUntilVisible": "@added-item"
       },
       {
         "assert": "@added-item"
