@@ -221,6 +221,7 @@ export default function ListsHomeScreen({ navigation }: Props) {
             lists.length === 0 ? s.emptyWrap : s.listContent
           }
           ItemSeparatorComponent={() => <View style={s.sep} />}
+          ListFooterComponentStyle={lists.length === 0 ? undefined : s.footerCell}
           ListEmptyComponent={
             <View style={s.empty}>
               <Text style={s.emptyTitle}>{t('home.emptyTitle')}</Text>
@@ -310,6 +311,9 @@ function makeStyles(c: Colors) {
     // Pushed to the bottom of the scroll when the list is short; flows after the
     // last row when the list is long. Over-pull reveals the wordmark.
     footerHolder: { marginTop: 'auto' },
+    // FlatList wraps the footer in its own cell, so marginTop:'auto' alone can't
+    // reach the bottom; this cell grows instead. With no lists, `empty` grows.
+    footerCell: { flexGrow: 1, justifyContent: 'flex-end' },
     sep: { height: space.s4 },
     row: {
       flexDirection: 'row',
@@ -361,7 +365,8 @@ function makeStyles(c: Colors) {
     },
 
     emptyWrap: { ...boundedContent, flexGrow: 1, justifyContent: 'center' },
-    empty: { paddingHorizontal: space.s7, alignItems: 'center' },
+    // Grows (content centred) so the footer below it lands at the bottom.
+    empty: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: space.s7, alignItems: 'center' },
     emptyTitle: {
       ...ty.md,
       fontFamily: fontFamily.sansSemibold,
