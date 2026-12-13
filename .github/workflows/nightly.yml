@@ -221,13 +221,16 @@ jobs:
     # THE ARITHMETIC (re-done 2026-12-13 for the split). Measured on
     # grocery-list's 2026-09-18 green run, device half only: setup ~5, EAS build
     # 49, sim boot 5, install/compile 2, Maestro 4, state-survival 17, upload 1
-    # = ~83 min. The two long poles are capped below (build 65 + survival 25), so
-    # the worst capped night is ~110; 120 leaves headroom. Actions minutes are
+    # = ~83 min. Every step that can hang is capped below (build 65, Maestro 20,
+    # survival 25), so the worst capped night is ~126; 135 leaves headroom. The
+    # Maestro cap was added 2026-12-13 (ticket ci:packing-list:ios-nightly-timeout):
+    # packing-list's journey run, normally ~10 min, hung 47 min on 2026-12-12 and
+    # the job timeout deleted the night's verdict. Actions minutes are
     # free on these public repos. The step caps matter more than the job cap: a
     # step that times out names ITSELF and lets the rest of the suite run, where
     # a job that times out silently deletes the whole night. If you add a step
     # here, give it a cap and re-do this arithmetic.
-    timeout-minutes: 120
+    timeout-minutes: 135
     env:
       EXPO_PUBLIC_QA_MODE: '1'
       MAESTRO_DRIVER_STARTUP_TIMEOUT: '300000'
@@ -339,7 +342,11 @@ jobs:
             echo "no qa/journey.json — using committed qa/flows/mobile.yaml as-is"
           fi
       - name: Full Maestro flow (journeys)
+        # Capped: a wedged Maestro session (driver or simulator hang) would
+        # otherwise sit here until the job budget runs out and take the
+        # state-survival run and the artifact upload down with it.
         continue-on-error: true
+        timeout-minutes: 20
         run: |
           mkdir -p qa/captures/ios
           maestro test qa/flows/mobile.yaml --env=PLATFORM=ios --env=STORE=ios --debug-output maestro-debug-ios
