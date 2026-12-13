@@ -3913,9 +3913,15 @@ const ruleTipJarWired = () => {
  */
 function detectQaModeLeakIntoJsSteps(workflowText) {
   const leaks = [];
+  // Comments are not steps. Split on `- name:` alone, each step chunk carries the
+  // comment block written above the NEXT step, so a comment saying "ride jest"
+  // flagged an `npm ci` step and a comment quoting `EXPO_PUBLIC_QA_MODE: '0'`
+  // cleared it (2026-09-10, tally). Drop whole-line comments before matching
+  // anything, so neither the flag nor the clear can come from prose.
+  const code = workflowText.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
   // Job blocks start at 2-space indent; steps at 6. Split on the step marker so
   // each block carries its own `env:` and `run:`.
-  for (const job of workflowText.split(/\n {2}(?=[a-zA-Z][\w-]*:\n)/)) {
+  for (const job of code.split(/\n {2}(?=[a-zA-Z][\w-]*:\n)/)) {
     if (!/^\s{4,6}EXPO_PUBLIC_QA_MODE:\s*['"]?1/m.test(job)) continue;
     for (const step of job.split(/\n(?= {6}- name:)/).slice(1)) {
       if (!/\b(?:npx |npm )?(?:jest|stryker)\b/.test(step)) continue;
@@ -4309,6 +4315,14 @@ export const es = {
       - name: EAS local build (Android APK)
         run: eas build --platform android --local
 `).length === 0, 'nightly-qa-mode: a device-only job (no jest/stryker step) is clean');
+  assert(detectQaModeLeakIntoJsSteps(leakyWf.replace(
+    "      - name: Stryker incremental (mutation)",
+    "      # Pin the flag off for unit tests: EXPO_PUBLIC_QA_MODE: '0'\n      - name: Stryker incremental (mutation)"
+  )).length === 2, 'nightly-qa-mode: a comment quoting the off-switch (which lands in the step above it) does not clear that leaky step');
+  assert(detectQaModeLeakIntoJsSteps(leakyWf.replace(
+    "      - name: Deep jest",
+    "      # The next steps ride jest and stryker.\n      - name: Deep jest"
+  )).every((n) => !/npm ci|Install/.test(n)), 'nightly-qa-mode: a comment mentioning jest does not flag the step above it');
 
   // ux/touch-target-min
   assert(detectSmallTouchTargets(`<Pressable style={{ height: 32, width: 32 }} onPress={x}/>`).length === 1,
