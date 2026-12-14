@@ -45,7 +45,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );
 
-import { ScreenHeader } from '../ScreenHeader';
+import { ScreenHeader, HeaderDoneButton } from '../ScreenHeader';
 
 describe('ScreenHeader', () => {
   it('shows the title and calls onBack when the Back button is pressed', async () => {
@@ -66,5 +66,35 @@ describe('ScreenHeader', () => {
     await user.press(back);
 
     expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('confirms with a labelled Done button, never a bare checkmark', async () => {
+    // A check in the corner of an editor reads as "mark this complete", not
+    // "save my edits" (home-maintenance-20261129-1). The confirm has to SAY
+    // what it does: visible text, and the same accessible name.
+    const onDone = jest.fn();
+    const user = userEvent.setup();
+    await render(
+      <ScreenHeader title="Edit task" onBack={jest.fn()} right={<HeaderDoneButton onPress={onDone} />} />
+    );
+
+    expect(screen.getByText('Done')).toBeTruthy();
+    await user.press(screen.getByRole('button', { name: 'Done' }));
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it('will not confirm while the form is not valid', async () => {
+    const onDone = jest.fn();
+    const user = userEvent.setup();
+    await render(
+      <ScreenHeader
+        title="New task"
+        onBack={jest.fn()}
+        right={<HeaderDoneButton onPress={onDone} disabled />}
+      />
+    );
+
+    await user.press(screen.getByRole('button', { name: 'Done' }));
+    expect(onDone).not.toHaveBeenCalled();
   });
 });

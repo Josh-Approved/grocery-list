@@ -94,6 +94,7 @@ export function makeStyles(c: Colors) {
     label: { ...ty.sm, fontFamily: fontFamily.sansSemibold, color: c.fg },
     input: {
       ...ty.base,
+      lineHeight: undefined, // the font's own leading; a set one sinks the text
       fontFamily: fontFamily.sans,
       color: c.fg,
       borderWidth: hairline,

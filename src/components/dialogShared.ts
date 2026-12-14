@@ -114,6 +114,7 @@ export function makeDialogStyles(c: Colors) {
     cardMessage: { ...ty.sm, fontFamily: fontFamily.sans, color: c.fgMuted, marginBottom: space.s4 },
     input: {
       ...ty.base,
+      lineHeight: undefined, // the font's own leading; a set one sinks the text
       fontFamily: fontFamily.sans,
       color: c.fg,
       borderWidth: hairline,
