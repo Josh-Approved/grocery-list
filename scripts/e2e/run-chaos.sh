@@ -28,10 +28,15 @@ E2E_DIR="$(cd "$(dirname "$0")" && pwd)"
 # fires exactly once, BEFORE the arg shifts below (so "$@" is still the original).
 # If the factory sibling isn't present we run unguarded — the lock only matters on
 # the mini, where the factory is always a sibling.
-if [ -z "${JA_HEAVY_HELD:-}" ]; then
+# _JA_HEAVY_REEXEC guards the re-exec itself: on a 'full' machine profile
+# heavy.mjs runs the command WITHOUT setting JA_HEAVY_HELD, so checking that
+# alone re-execs forever (a fork bomb, load average 42 — found 2026-10-25 on
+# the studio Mac while building workout-timer's class-mode harness).
+if [ -z "${JA_HEAVY_HELD:-}" ] && [ -z "${_JA_HEAVY_REEXEC:-}" ]; then
   _JA_HEAVY="$E2E_DIR/../../../josh-approved-factory/scripts/lib/heavy.mjs"
   if [ -f "$_JA_HEAVY" ]; then
     _JA_APP="$(basename "$(cd "$E2E_DIR/../.." && pwd)")"
+    export _JA_HEAVY_REEXEC=1
     exec node "$_JA_HEAVY" run --label "e2e:$_JA_APP" -- "$0" "$@"
   fi
 fi
