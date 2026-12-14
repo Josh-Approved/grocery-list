@@ -440,6 +440,7 @@ function makeStyles(c: Colors) {
     },
     input: {
       ...ty.base,
+      lineHeight: undefined, // the font's own leading; a set one sinks the text
       fontFamily: fontFamily.sans,
       color: c.fg,
       backgroundColor: c.bg,
@@ -451,6 +452,7 @@ function makeStyles(c: Colors) {
       minHeight: target.min,
     },
     noteInput: {
+      lineHeight: ty.base.lineHeight,
       minHeight: 84,
       textAlignVertical: 'top',
     },

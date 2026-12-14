@@ -5,8 +5,6 @@
  * later, only this file changes.
  */
 
-import { PixelRatio } from 'react-native';
-
 export const fontFamilies = {
   'IBMPlexSans-Regular': 'IBMPlexSans-Regular',
   'IBMPlexSans-Medium': 'IBMPlexSans-Medium',
@@ -45,17 +43,13 @@ export const fontFamily = {
  * Covers the steps shared components need (xs..md). App screens may still
  * inline sizes; this is the shared-component contract.
  *
- * `fontSize` is left as the literal point value — RN's Text already scales
- * *rendered* fontSize by the OS accessibility font scale on its own
- * (`allowFontScaling` defaults true). A numeric `lineHeight` does NOT get
- * that treatment; left literal it stays pinned to the scale-1.0 pixel value
- * while the glyphs beneath it grow, clipping or overlapping lines at large
- * Dynamic Type sizes. So each step's lineHeight is scaled here, at the one
- * point every consumer reads it from, by the current
- * `PixelRatio.getFontScale()` — a plain getter (not a function call at the
- * use site) so `...type.md` keeps working unchanged everywhere it's spread
- * into a style object, and each read picks up the live OS font scale. At
- * scale 1.0 the values are byte-identical to the original literals.
+ * Both `fontSize` and `lineHeight` are literal point values. RN's Text scales
+ * both by the OS accessibility font scale on its own (`allowFontScaling`
+ * defaults true), so nothing here multiplies by `PixelRatio.getFontScale()`:
+ * doing so scaled the leading twice and spread lines far apart at large
+ * Dynamic Type sizes. Each step is still read through a plain getter so
+ * `...type.md` keeps working unchanged everywhere it's spread into a style
+ * object.
  */
 const typeBase = {
   xs: { fontSize: 12, lineHeight: 16 },
@@ -64,7 +58,7 @@ const typeBase = {
   md: { fontSize: 20, lineHeight: 28 },
   // Added 2026-08-09. The scale stopped at `md`, so every heading, numeric
   // readout and oversized display string in the fleet — 18/22/24/26/28/32/44pt
-  // — was hand-rolled with a literal lineHeight that never scaled. A scale that
+  // — was hand-rolled with its own literal lineHeight. A scale that
   // doesn't reach the sizes apps actually use isn't a scale, it's a suggestion:
   // 64 call sites went around it. These cover the real inventory.
   lg: { fontSize: 24, lineHeight: 30 },
@@ -75,26 +69,23 @@ const typeBase = {
 
 function scaledStep(step: keyof typeof typeBase) {
   const { fontSize, lineHeight } = typeBase[step];
-  return { fontSize, lineHeight: scaledLineHeight(lineHeight) };
+  return { fontSize, lineHeight };
 }
 
 /**
- * Scale one literal lineHeight by the live OS accessibility font scale.
+ * Returns its input unchanged.
  *
- * The escape hatch for a call site that genuinely needs leading the `type`
- * scale doesn't offer (a deliberately looser paragraph, a one-off numeric
- * readout). Use it INSTEAD of a bare number:
- *
- *   lineHeight: 24                      // ✗ pinned — clips at large text
- *   lineHeight: scaledLineHeight(24)    // ✓ grows with the OS setting
- *
- * Prefer spreading a `type` step when one fits; this exists so that "no step
- * fits" never again means "write a literal". Enforced by the qa-canonical rule
- * `a11y/scalable-line-height`, which bans a numeric lineHeight outside this
- * file.
+ * React Native already scales a numeric lineHeight with the OS text size on
+ * both platforms: iOS multiplies it by the effective font size multiplier
+ * (`RCTAttributedTextUtils.mm`, `textAttributes.lineHeight *
+ * RCTEffectiveFontSizeMultiplierFromTextAttributes(...)`), Android converts it
+ * from SP (`TextAttributes.kt` `effectiveLineHeight`,
+ * `PixelUtil.toPixelFromSP(lineHeight, …)` when `allowFontScaling`). This
+ * function is kept only so existing call sites compile; new code writes a
+ * plain number.
  */
 export function scaledLineHeight(px: number): number {
-  return Math.round(px * PixelRatio.getFontScale());
+  return px;
 }
 
 export const type = {

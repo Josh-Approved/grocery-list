@@ -519,6 +519,7 @@ function makeStyles(c: Colors) {
     },
     searchInput: {
       ...ty.base,
+      lineHeight: undefined, // the font's own leading; a set one sinks the text
       flex: 1,
       fontFamily: fontFamily.sans,
       color: c.fg,
