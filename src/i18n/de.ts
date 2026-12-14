@@ -138,6 +138,8 @@ const de = {
     removeConfirmTitle: 'Gang entfernen',
     removeConfirmBody: '{name} entfernen? Artikel darin wandern zu Sonstiges.',
     removeConfirmLabel: 'Entfernen',
+    rename: '{name} umbenennen',
+    renameTitle: 'Gang umbenennen',
   },
   stepper: {
     remove: 'Entfernen',

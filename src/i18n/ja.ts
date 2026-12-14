@@ -137,6 +137,8 @@ const ja = {
     removeConfirmTitle: '売り場を削除',
     removeConfirmBody: '{name}を削除しますか？中の品物は「その他」に移ります。',
     removeConfirmLabel: '削除',
+    rename: '{name}の名前を変更',
+    renameTitle: '売り場の名前を変更',
   },
   stepper: {
     remove: '削除',

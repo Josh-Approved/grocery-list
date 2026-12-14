@@ -136,6 +136,8 @@ const fr = {
     removeConfirmTitle: 'Retirer le rayon',
     removeConfirmBody: 'Retirer {name} ? Ses articles passent dans Autres.',
     removeConfirmLabel: 'Retirer',
+    rename: 'Renommer {name}',
+    renameTitle: 'Renommer le rayon',
   },
   stepper: {
     remove: 'Retirer',

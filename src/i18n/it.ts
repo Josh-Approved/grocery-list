@@ -135,6 +135,8 @@ const it = {
     removeConfirmTitle: 'Rimuovi reparto',
     removeConfirmBody: 'Rimuovere {name}? I suoi articoli passano in Altro.',
     removeConfirmLabel: 'Rimuovi',
+    rename: 'Rinomina {name}',
+    renameTitle: 'Rinomina reparto',
   },
   stepper: {
     remove: 'Rimuovi',

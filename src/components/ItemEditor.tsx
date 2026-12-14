@@ -29,6 +29,7 @@ import {
   StyleSheet,
   KeyboardAvoidingView,
   Platform,
+  Keyboard,
 } from 'react-native';
 import { Plus, Star, Trash2 } from 'lucide-react-native';
 import { useReducedMotion } from './Dialogs';
@@ -103,6 +104,7 @@ export function useItemEditor(): {
   }, []);
 
   const commitAisle = useCallback(() => {
+    Keyboard.dismiss();
     const cur = target_;
     const draft = aisleDraft.trim();
     if (cur && draft) {

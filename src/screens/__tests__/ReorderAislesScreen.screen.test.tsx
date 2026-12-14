@@ -2,8 +2,8 @@
  * Screen test — ReorderAislesScreen action coverage (Uplevel-3 T3).
  *
  * Renders the real screen against the real lists store and exercises every
- * user-facing action: Done (goBack), Move up, Move down, and Remove (a custom
- * aisle). Queried by role/label only — no testID, no snapshot.
+ * user-facing action: Done (goBack), Move up, Move down, Rename and Remove (a
+ * custom aisle). Queried by role/label only — no testID, no snapshot.
  *
  * Destructive-confirm regression proof: an aisle "Remove" now routes through a
  * confirm dialog. The test asserts removeCategory has NOT run after the row
@@ -140,5 +140,20 @@ describe('ReorderAislesScreen', () => {
     expect(
       useListsStore.getState().lists[0].categoryOrder
     ).not.toContain('Deli');
+  });
+
+  it('renames a custom aisle in place', async () => {
+    const user = userEvent.setup();
+    await renderScreen();
+
+    await user.press(screen.getByRole('button', { name: 'Rename Deli' }));
+    const field = screen.getByLabelText('Rename aisle');
+    await user.clear(field);
+    await user.type(field, 'Deli counter');
+    await user.press(screen.getByRole('button', { name: 'Save' }));
+
+    expect(
+      useListsStore.getState().lists[0].categoryOrder
+    ).toEqual(['Produce', 'Bakery', 'Deli counter']);
   });
 });

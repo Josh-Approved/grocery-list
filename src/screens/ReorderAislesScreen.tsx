@@ -11,11 +11,11 @@
 import React, { useState, useCallback } from 'react';
 import { View, Text, Pressable, FlatList, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ChevronUp, ChevronDown, X, Trash2 } from 'lucide-react-native';
+import { ChevronUp, ChevronDown, X, Trash2, Pencil } from 'lucide-react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../../App';
 import { useListsStore } from '../store/lists';
-import { useConfirm } from '../components/Dialogs';
+import { useConfirm, usePrompt } from '../components/Dialogs';
 import { EmptyState } from '../components/EmptyState';
 import {
   categoryLabel,
@@ -45,7 +45,9 @@ export default function ReorderAislesScreen({ route, navigation }: Props) {
   const list = useListsStore((st) => st.lists.find((l) => l.id === listId));
   const reorderAisles = useListsStore((st) => st.reorderAisles);
   const removeCategory = useListsStore((st) => st.removeCategory);
+  const renameCategory = useListsStore((st) => st.renameCategory);
   const confirm = useConfirm();
+  const prompt = usePrompt();
   const [order, setOrder] = useState<Category[]>(list?.categoryOrder ?? []);
 
   const move = useCallback(
@@ -76,6 +78,27 @@ export default function ReorderAislesScreen({ route, navigation }: Props) {
       });
     },
     [listId, removeCategory, confirm]
+  );
+
+  const rename = useCallback(
+    (cat: Category) => {
+      prompt.open({
+        title: t('reorder.renameTitle'),
+        initialValue: cat,
+        selectAll: true,
+        confirmLabel: t('common.save'),
+        onSubmit: (name) => {
+          const next = renameCategory(listId, cat, name);
+          // Re-read the order: a merge drops the renamed aisle entirely.
+          if (next)
+            setOrder(
+              useListsStore.getState().lists.find((l) => l.id === listId)
+                ?.categoryOrder ?? []
+            );
+        },
+      });
+    },
+    [listId, renameCategory, prompt]
   );
 
   return (
@@ -147,22 +170,36 @@ export default function ReorderAislesScreen({ route, navigation }: Props) {
               />
             </Pressable>
             {!isBuiltinCategory(item) ? (
-              <Pressable
-                onPress={() => remove(item)}
-                hitSlop={6}
-                accessibilityRole="button"
-                accessibilityLabel={t('reorder.remove', {
-                  name: categoryLabel(item),
-                })}
-                style={({ pressed }) => [s.moveBtn, pressed && s.pressed]}
-              >
-                <Trash2 size={18} color={c.danger} strokeWidth={1.5} />
-              </Pressable>
+              <>
+                <Pressable
+                  onPress={() => rename(item)}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('reorder.rename', {
+                    name: categoryLabel(item),
+                  })}
+                  style={({ pressed }) => [s.moveBtn, pressed && s.pressed]}
+                >
+                  <Pencil size={18} color={c.fg} strokeWidth={1.5} />
+                </Pressable>
+                <Pressable
+                  onPress={() => remove(item)}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('reorder.remove', {
+                    name: categoryLabel(item),
+                  })}
+                  style={({ pressed }) => [s.moveBtn, pressed && s.pressed]}
+                >
+                  <Trash2 size={18} color={c.danger} strokeWidth={1.5} />
+                </Pressable>
+              </>
             ) : null}
           </View>
         )}
       />
       {confirm.element}
+      {prompt.element}
     </SafeAreaView>
   );
 }

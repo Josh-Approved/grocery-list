@@ -166,6 +166,8 @@ export const APP_STRINGS = {
     removeConfirmTitle: 'Remove aisle',
     removeConfirmBody: 'Remove {name}? Items in it move to Other.',
     removeConfirmLabel: 'Remove',
+    rename: 'Rename {name}',
+    renameTitle: 'Rename aisle',
   },
   stepper: {
     remove: 'Remove',

@@ -137,6 +137,8 @@ const pt_BR = {
     removeConfirmTitle: 'Remover corredor',
     removeConfirmBody: 'Remover {name}? Os itens dele vão para Outros.',
     removeConfirmLabel: 'Remover',
+    rename: 'Renomear {name}',
+    renameTitle: 'Renomear corredor',
   },
   stepper: {
     remove: 'Remover',

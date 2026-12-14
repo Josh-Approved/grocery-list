@@ -140,6 +140,9 @@ interface ListsState {
   /** Remove a custom aisle: drop it from the order and reassign its items to
    *  'Other'. Built-in aisles can't be removed. */
   removeCategory: (listId: string, category: string) => void;
+  /** Rename a custom aisle in place (merging into an existing aisle of the same
+   *  name); returns the resolved aisle key, or null if nothing was renamed. */
+  renameCategory: (listId: string, from: string, to: string) => string | null;
   /** Soft-delete (tombstone) an item. */
   deleteItem: (listId: string, itemId: string) => void;
 
@@ -543,6 +546,33 @@ export const useListsStore = create<ListsState>()((set, get) => {
             : it
         ),
       }));
+    },
+
+    renameCategory: (listId, from, to) => {
+      const trimmed = to.trim().slice(0, 40);
+      if (!trimmed) return null;
+      const list = get().lists.find((l) => l.id === listId);
+      if (!list) return null;
+      // Built-ins are translated keys — only user-created aisles can be renamed.
+      if (isBuiltinCategory(from)) return null;
+      if (!list.categoryOrder.includes(from)) return null;
+      if (trimmed === from) return from;
+      const at = clockNow();
+      // Renaming onto another aisle (case-insensitively) merges into it.
+      const existing = list.categoryOrder.find(
+        (cat) => cat !== from && cat.toLowerCase() === trimmed.toLowerCase()
+      );
+      const target = existing ?? trimmed;
+      mutate(listId, (l) => ({
+        ...l,
+        categoryOrder: existing
+          ? l.categoryOrder.filter((cat) => cat !== from)
+          : l.categoryOrder.map((cat) => (cat === from ? trimmed : cat)),
+        items: l.items.map((it) =>
+          it.category === from ? { ...it, category: target, updatedAt: at } : it
+        ),
+      }));
+      return target;
     },
 
     deleteItem: (listId, itemId) => {

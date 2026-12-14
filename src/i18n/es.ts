@@ -136,6 +136,8 @@ const es = {
     removeConfirmTitle: 'Quitar pasillo',
     removeConfirmBody: '¿Quitar {name}? Sus artículos pasan a Otros.',
     removeConfirmLabel: 'Quitar',
+    rename: 'Renombrar {name}',
+    renameTitle: 'Renombrar pasillo',
   },
   stepper: {
     remove: 'Quitar',
