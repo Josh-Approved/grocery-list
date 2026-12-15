@@ -17,8 +17,15 @@
  * hours or days later receives what its partner left without the partner
  * being online. Before this, state rode an ephemeral event and a shared list
  * only synced while BOTH apps were open at the same moment. The slots: `list`
- * (this list's full state) and `kits` (the kit collection). Only the hello
- * stays live-only — it means "I am here now" and must never occupy a slot.
+ * (this list's full state) and `kits` (the kit collection). The hello is the
+ * only message that is never deposited — it means "I am here now" and must
+ * never occupy a slot.
+ *
+ * PARTNERS STILL ON 1.0.10 OR EARLIER. Those versions subscribe to the live
+ * event kind only, so a deposit never reaches them, even with both apps open.
+ * Every list and kits send therefore goes out twice: live, then deposited
+ * (sendBoth). Without the live copy, the phone that updated first goes silent
+ * for the other.
  *
  * COLD-START, BOTH ONLINE. The deposit covers the partner-is-closed case; the
  * "hello" handshake still covers the partner-is-open-right-now case: on each
@@ -250,6 +257,17 @@ function sendHello(secret: string): void {
   ch.transport.publish(seal(secret, HELLO));
 }
 
+/** Send one sealed state copy both ways: live, for a partner on 1.0.10 or
+ *  earlier (those versions subscribe to the live kind only and hear nothing
+ *  else), then deposited, for a partner who opens later. An up-to-date
+ *  partner that is online gets both; the second merges to nothing. The
+ *  deposit goes last so its accepted/refused answer is normally the one the
+ *  status bar ends on. */
+function sendBoth(ch: Channel, ct: string, slot: 'list' | 'kits'): void {
+  ch.transport.publish(ct);
+  ch.transport.publishStored(ct, slot);
+}
+
 /** Deposit our current full state immediately, bypassing the change-dedupe —
  *  used to answer a peer's hello (its copy may be empty/stale even though ours
  *  hasn't changed since we last sent) and on every (re)connect, so the drop
@@ -271,7 +289,7 @@ function forcePublish(secret: string): void {
   }
   const payload = JSON.stringify(list);
   ch.lastSent = payload;
-  ch.transport.publishStored(seal(secret, payload), 'list');
+  sendBoth(ch, seal(secret, payload), 'list');
   markSent(secret, Date.now());
 }
 
@@ -280,7 +298,7 @@ function forcePublish(secret: string): void {
 function forcePublishKitsOn(secret: string): void {
   const ch = channels.get(secret);
   if (!ch) return;
-  ch.transport.publishStored(seal(secret, kitsPayload()), 'kits');
+  sendBoth(ch, seal(secret, kitsPayload()), 'kits');
   markSent(secret, Date.now());
 }
 
@@ -289,7 +307,7 @@ function publishKitsNow(): void {
   const payload = kitsPayload();
   lastKitsPayload = payload;
   for (const [secret, ch] of channels) {
-    ch.transport.publishStored(seal(secret, payload), 'kits');
+    sendBoth(ch, seal(secret, payload), 'kits');
     markSent(secret, Date.now());
   }
 }
@@ -323,7 +341,7 @@ function publish(secret: string, list: GroceryList): void {
   }
   ch.timer = setTimeout(() => {
     ch.lastSent = payload;
-    ch.transport.publishStored(seal(secret, payload), 'list');
+    sendBoth(ch, seal(secret, payload), 'list');
     markSent(secret, Date.now());
   }, 700);
 }

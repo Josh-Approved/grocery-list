@@ -222,6 +222,50 @@ describe('engine store-and-forward (defect grocery-list-20261018-1)', () => {
     expect(useKitsStore.getState().kits.map((k) => k.id)).toContain('taco-night');
   });
 
+  /** What a partner on 1.0.10 or earlier can hear: those versions subscribe
+   *  to kind 20001 only, so anything not ALSO sent live never reaches them. */
+  function heardByOldVersion(kind: 'state' | 'kits') {
+    return transports
+      .flatMap((t) => t.live)
+      .map((ct) => JSON.parse(open(SECRET, ct) as string))
+      .filter((m) => (kind === 'state' ? m.shareIdentity && !m._sync : m._sync === 'kits'));
+  }
+
+  test('a partner still on 1.0.10 gets an edit made while both apps are open', () => {
+    openAs('A', [list('a-local', [])]);
+    jest.advanceTimersByTime(700);
+    transports[0].live = [];
+
+    useListsStore.setState({ lists: [list('a-local', [item('milk', 2000)])], hydrated: true });
+    jest.advanceTimersByTime(700);
+
+    expect(heardByOldVersion('state').map((l) => l.items.map((i: any) => i.id))).toEqual([['milk']]);
+  });
+
+  test('a partner still on 1.0.10 that says hello is answered in a form it can hear', () => {
+    openAs('A', [list('a-local', [item('milk')])]);
+    jest.advanceTimersByTime(700);
+    transports[0].live = [];
+
+    transports[0].onMessage(seal(SECRET, JSON.stringify({ _sync: 'hello' })));
+
+    const heard = heardByOldVersion('state');
+    expect(heard.some((l) => l.items.some((i: any) => i.id === 'milk'))).toBe(true);
+  });
+
+  test('a partner still on 1.0.10 gets a kit change', () => {
+    openAs('A', [list('a-local', [item('eggs')])]);
+    jest.advanceTimersByTime(700);
+    transports[0].live = [];
+
+    useKitsStore.setState({ kits: [kit('taco-night')], hydrated: true });
+    jest.advanceTimersByTime(700);
+
+    const heard = heardByOldVersion('kits');
+    expect(heard.length).toBeGreaterThan(0);
+    expect(heard.some((m) => m.kits.some((k: Kit) => k.id === 'taco-night'))).toBe(true);
+  });
+
   test('the hello handshake is never deposited — it must not overwrite a state slot', () => {
     openAs('A', [list('a-local', [item('milk')])]);
     jest.advanceTimersByTime(700);

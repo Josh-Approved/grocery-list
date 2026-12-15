@@ -61,6 +61,7 @@ const SECRET = newSecret();
  *  callbacks so a test can simulate an inbound message / reconnect. */
 class FakeTransport implements EngineTransport {
   published: string[] = [];
+  deposited: string[] = [];
   started = false;
   closed = false;
   constructor(
@@ -76,10 +77,12 @@ class FakeTransport implements EngineTransport {
   publish(ct: string) {
     this.published.push(ct);
   }
-  /** Deposits land in the same recording: these tests pin WHAT the engine
-   *  sends and when; storeAndForward.test.tsx pins the live/stored split. */
+  /** Every state copy goes out live AND as a deposit, so `published` (live)
+   *  holds everything the engine sends exactly once; deposits are kept apart.
+   *  These tests pin WHAT the engine sends and when; storeAndForward.test.tsx
+   *  pins the live/stored split. */
   publishStored(ct: string) {
-    this.published.push(ct);
+    this.deposited.push(ct);
   }
   close() {
     this.closed = true;
@@ -239,6 +242,7 @@ describe('debounced publish', () => {
 
     jest.advanceTimersByTime(700);
     expect(created[0].published).toHaveLength(1); // coalesced to one send
+    expect(created[0].deposited.at(-1)).toBe(created[0].published.at(-1)); // same copy, deposited too
   });
 });
 
