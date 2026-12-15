@@ -176,12 +176,9 @@ async function buildArtifact() {
 
   // EAS_LOCAL_BUILD_WORKINGDIR avoids the /tmp symlink Metro-entry bug (factory
   // stack/eas-build.md § Gotchas). QA_MODE bakes deterministic fixtures in.
-  // Clear the workingdir first: eas-build-local-plugin aborts with "Workingdir
-  // is not empty" if a prior interrupted build left scratch behind (hard-won —
-  // it silently kills a capture run). Done in-process (not a shell `rm`) so it
-  // can't be gated and is always cleaned.
-  const workingdir = path.join(os.homedir(), '.eas-build', path.basename(appDir));
-  if (!dry) { try { fs.rmSync(workingdir, { recursive: true, force: true }); } catch {} }
+  // One workingdir per platform, so an iOS and an Android build of the same app
+  // never delete each other's scratch mid-build.
+  const workingdir = path.join(os.homedir(), '.eas-build', `${path.basename(appDir)}-${platform}`);
   // Load governor (Uplevel 3 / T5): the local EAS build is the heavy step. On the
   // 8 GB mini it must run one-at-a-time, so it holds the machine-wide heavy lock
   // (a no-op on a full-size machine; re-entrant, so matrix.mjs → capture doesn't
@@ -194,6 +191,12 @@ async function buildArtifact() {
   // Best-effort — never fails the build.
   if (platform === 'ios' && !dry) refreshPodIndex();
   await withHeavyLock(`capture:${path.basename(appDir)}:${platform}`, () => {
+    // Clear the workingdir first: eas-build-local-plugin aborts with "Workingdir
+    // is not empty" if a prior interrupted build left scratch behind (hard-won —
+    // it silently kills a capture run). Done inside the heavy lock, so a queued
+    // build cannot delete one that is running, and in-process (not a shell `rm`)
+    // so it can't be gated and is always cleaned.
+    if (!dry) { try { fs.rmSync(workingdir, { recursive: true, force: true }); } catch {} }
     try {
       run(`build — eas build --local (${platform}, QA_MODE)`, 'eas', [
         'build', '--platform', platform, '--profile', 'preview', '--local',

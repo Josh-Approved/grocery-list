@@ -161,13 +161,6 @@
       "why": "journey.json references @missingAnchor absent from selectors.json — lint-flows must exit non-zero (selector drift)."
     },
     {
-      "gate": "a11y/scalable-line-height",
-      "kind": "canonical-rule",
-      "fixture": "canonical",
-      "rule": "a11y/scalable-line-height",
-      "why": "Bad.tsx has `lineHeight: 20` as a bare literal — must FAIL (RN never scales a numeric lineHeight, so lines collide and clip at large Dynamic Type)."
-    },
-    {
       "gate": "a11y/no-truncated-user-content",
       "kind": "canonical-rule",
       "fixture": "canonical",

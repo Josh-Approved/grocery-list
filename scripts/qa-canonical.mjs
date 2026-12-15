@@ -2716,56 +2716,9 @@ const ruleNoFgSubtleAsText = () => {
 // Both Apple AND Google Play reject price/promo words baked into a screenshot.
 // Apple rejected grocery-list's production build 2026-06-24 for "Free" in the
 // slot-1 caption; Play's metadata policy bars the same in screenshot graphics.
-// ---------- rule: line height must scale with the OS text size (canon § Accessibility) ----------
-//
-// React Native scales a Text's *fontSize* by the OS accessibility font scale on
-// its own (`allowFontScaling` defaults true) but does NOT touch a numeric
-// `lineHeight`. So `lineHeight: 22` stays 22 pixels while the glyphs inside it
-// grow past 70 at AX-XXXL — lines collide, then clip. That is the whole of the
-// "Larger Text" defect, and it is invisible at the default text size, which is
-// why 64 of them accumulated across six apps unnoticed while five of those apps
-// published a Larger Text claim to the App Store (found 2026-08-09).
-//
-// The fix is never "pick a bigger number": spread a `type` step (`...ty.base`),
-// or wrap a one-off in `scaledLineHeight(px)` from the design system. Both read
-// `PixelRatio.getFontScale()` at style-construction time.
-//
-// Scope: a numeric `lineHeight` in app source. Allowed: the design-system
-// typography module that DEFINES the scale, and its tests. A `lineHeight`
-// whose value is an identifier or a call (`scaledLineHeight(24)`, `ty.md.lineHeight`)
-// is fine — only bare numbers are the defect.
-const ruleScalableLineHeight = () => {
-  const id = 'a11y/scalable-line-height';
-  if (surface !== 'rn') return skip(id, 'Not a React Native app');
-  if (ruleSkipsAll(id)) return skip(id, `Disabled via qa/baseline.json "${id}/skip"`);
-  const LITERAL_LINE_HEIGHT_RE = /(?<![A-Za-z])lineHeight\s*:\s*-?\d/g;
-  const hits = [];
-  for (const f of srcSourceFiles()) {
-    const rel = relative(appDir, f).replace(/\\/g, '/');
-    // The scale's own definition + its regression test are where the literals
-    // legitimately live — they are the thing being scaled, not a bypass of it.
-    if (rel === 'src/theme/typography.ts') continue;
-    if (rel.startsWith('src/theme/__tests__/')) continue;
-    if (ruleSkipsFile(id, rel)) continue;
-    const raw = readText(f);
-    if (!raw) continue;
-    const code = stripComments(raw);
-    for (const m of code.matchAll(LITERAL_LINE_HEIGHT_RE)) {
-      const line = code.slice(0, m.index).split('\n').length;
-      hits.push(`${rel}:${line}`);
-    }
-  }
-  if (hits.length) {
-    return fail(id,
-      'Numeric lineHeight pinned against the OS text size — RN scales fontSize but never a literal lineHeight, so these lines collide and clip at large Dynamic Type (canon § Accessibility). Spread a type step (`...ty.base`) or wrap the value in `scaledLineHeight(px)` from src/theme/typography.',
-      hits);
-  }
-  return pass(id, 'No pinned numeric lineHeight — leading scales with the OS text size');
-};
-
 // ---------- rule: user-typed content is never clamped to one line (canon § Accessibility) ----------
 //
-// The Dynamic Type sibling of the rule above. `numberOfLines={1}` on a person's
+// A Dynamic Type rule. `numberOfLines={1}` on a person's
 // name, a list name, a trip name or a user-typed note reads fine at the default
 // size and truncates to an ellipsis the moment text scales — so the larger the
 // user sets their text, the less of their own content they can read, which is
@@ -3975,7 +3928,6 @@ const CANONICAL_RULES = [
   ruleAppearanceNotPinned,
   ruleContrastPairing,
   ruleNoFgSubtleAsText,
-  ruleScalableLineHeight,
   ruleNoTruncatedUserContent,
   ruleReducedMotionGuarded,
   ruleLanguageControl,
@@ -4633,8 +4585,9 @@ export function inferCategory(name) {
 //
 // THE POINT OF ALL THE RULES ABOVE. Apple's Accessibility Nutrition Labels are
 // self-declared, so for a year they were whatever a config file said, checked by
-// nobody: on 2026-08-09 five apps were publishing a Larger Text claim while every
-// one of them had line heights pinned against the OS text size, and packing-list
+// nobody: on 2026-08-09 five apps were publishing a Larger Text claim that no
+// gate had checked (React Native scales a numeric lineHeight with the OS text
+// size on its own, so the line-height alarm raised then was wrong), and packing-list
 // published Voice Control over its own open defect. An accessibility claim is
 // the one kind of marketing copy a person can be genuinely harmed by trusting.
 //
@@ -4650,7 +4603,7 @@ export function inferCategory(name) {
 const A11Y_CLAIM_GATES = {
   supportsVoiceover: ['a11y/pane-focus'],
   supportsVoiceControl: ['a11y/voice-control-name-match'],
-  supportsLargerText: ['a11y/scalable-line-height', 'a11y/no-truncated-user-content'],
+  supportsLargerText: ['a11y/no-truncated-user-content'],
   supportsSufficientContrast: ['theme/contrast-pairing', 'theme/no-fgSubtle-as-text'],
   supportsDifferentiateWithoutColorAlone: [],
   supportsReducedMotion: ['a11y/reduced-motion-guarded'],

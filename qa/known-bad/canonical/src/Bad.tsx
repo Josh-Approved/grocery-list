@@ -23,9 +23,6 @@ const styles = {
   label: { color: c.fgOnInk },
 };
 
-// a11y/scalable-line-height: a bare numeric lineHeight. RN scales fontSize by the
-// OS text setting but never a literal lineHeight, so at AX sizes the glyphs grow
-// past this 20px box and the lines collide, then clip.
 const textStyles = {
   body: { fontSize: 16, lineHeight: 20 },
 };
