@@ -2,7 +2,7 @@
 
 Grocery List keeps your data on your device.
 
-Your lists and items are stored in a local database on the phone itself. That's the only copy this app creates. There are no accounts, no sign-in, and no analytics, and the app doesn't track what you do.
+Your lists and items are stored in a local database on the phone itself. Unless you share a list, that's the only copy this app creates. There are no accounts, no sign-in, and no analytics, and the app doesn't track what you do.
 
 ## Sharing a list
 
@@ -11,7 +11,7 @@ When you share a list with someone, the two phones keep each other up to date by
 - **No account, ever.** Sharing is a link or a QR code. Nobody signs up for anything.
 - **We don't run a server.** The messages travel through free, public infrastructure that we don't own, operate, or pay for.
 - **Nobody in the middle can read it.** Each message is locked (end-to-end encrypted) so that only the phones on your shared list can open it. The infrastructure it passes through only ever sees scrambled text and a random label, never your list, and never anything about you.
-- **The list lives on the phones, not out there.** That infrastructure is a courier, not a filing cabinet. Your list is always held on each device; the messages are just how the phones stay in step.
+- **The list lives on the phones. A scrambled copy waits in between.** Your list is always held on each device. So a change can reach a phone that was closed when you made it, that infrastructure also keeps the latest scrambled message from each phone. It stays there, unreadable, until a newer one replaces it or the infrastructure clears it out. We don't control how long that takes.
 
 ## Where your data can go
 
