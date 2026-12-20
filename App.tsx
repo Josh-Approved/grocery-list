@@ -18,6 +18,7 @@ import { createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { ListChecks, Boxes } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   useAppFonts,
   lightColors,
@@ -26,6 +27,7 @@ import {
   hairline,
 } from './src/theme';
 import { AppShell } from './src/shell/AppShell';
+import { tabBarSidePadding } from './src/navigation/tabBarSidePadding';
 import { useListsStore } from './src/store/lists';
 import { useKitsStore } from './src/store/kits';
 import { useAccountStore } from './src/store/account';
@@ -85,6 +87,7 @@ const REVIEW = {
  *  Plex Sans label. */
 function MainTabs() {
   const c = useColorScheme() === 'dark' ? darkColors : lightColors;
+  const insets = useSafeAreaInsets();
   return (
     <Tab.Navigator
       screenOptions={{
@@ -95,6 +98,7 @@ function MainTabs() {
           backgroundColor: c.bg,
           borderTopColor: c.hairline,
           borderTopWidth: hairline,
+          ...tabBarSidePadding(insets),
         },
         tabBarLabelStyle: { fontFamily: typography.body, fontSize: 12 },
       }}
