@@ -399,6 +399,11 @@ describe("edge-inset audit — this app's screens", () => {
     expect(await auditScreen(<KitPicker listId={shop.id} />, { readyText: 'Weeknight pasta' })).toEqual([]);
   });
 
+  it('lets a kit preview wrap to two lines so the +N count is not cut off', async () => {
+    await auditScreen(<KitPicker listId={shop.id} />, { readyText: 'Weeknight pasta' });
+    expect(screen.getByText('Spaghetti, Passata, Parmesan +1').props.numberOfLines).toBe(2);
+  });
+
   it('Add ingredients sheet (brand new, starter items)', async () => {
     useAccountStore.setState({ staples: [], history: [] });
     expect(

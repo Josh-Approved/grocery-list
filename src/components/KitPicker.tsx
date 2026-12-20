@@ -127,7 +127,7 @@ export default function KitPicker({ listId }: Props) {
             <Text style={s.rowName} numberOfLines={2}>
               {kit.name}
             </Text>
-            <Text style={s.rowPreview} numberOfLines={1}>
+            <Text style={s.rowPreview} numberOfLines={2}>
               {previewText}
             </Text>
           </View>
