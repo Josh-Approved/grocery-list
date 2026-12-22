@@ -37,15 +37,15 @@
  */
 
 jest.mock('../../store/db', () => ({
-  loadAllLists: jest.fn(async () => []),
-  saveList: jest.fn(async () => {}),
-  deleteListFromDb: jest.fn(async () => {}),
-  putTombstone: jest.fn(async () => {}),
-  removeTombstone: jest.fn(async () => {}),
-  getSyncMeta: jest.fn(async () => null),
-  setSyncMeta: jest.fn(async () => {}),
-  loadAllKits: jest.fn(async () => []),
-  saveKit: jest.fn(async () => {}),
+  loadAllLists: async () => [],
+  saveList: async () => {},
+  deleteListFromDb: async () => {},
+  putTombstone: async () => {},
+  removeTombstone: async () => {},
+  getSyncMeta: async () => null,
+  setSyncMeta: async () => {},
+  loadAllKits: async () => [],
+  saveKit: async () => {},
 }));
 
 import type { GroceryList } from '../../data/list';

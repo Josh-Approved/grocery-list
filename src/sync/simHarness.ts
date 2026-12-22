@@ -2,7 +2,7 @@
  * Multi-device simulation harness for the shared-list stack — used by the
  * intent fuzzer (and future sync tests). NOT a test file.
  *
- * Each simulated device is a fresh module registry (jest.isolateModules), so
+ * Each simulated device has its own module registry (jest.isolateModules), so
  * it runs the REAL zustand lists store and the REAL logical clock as its own
  * singletons — the production code paths, not re-implementations. All devices
  * share one mocked wall clock (`world.now`) with a per-device skew; `on(dev,
@@ -13,6 +13,11 @@
  * engine. The Channel keeps a history of published payloads so tests can
  * deliver stale copies out of order (relays re-deliver; the merge must be
  * order-tolerant).
+ *
+ * A device's registry is keyed by its NAME and reused across households:
+ * `makeDev` resets the clock and replaces the store's state wholesale, so a
+ * reused registry starts as blank as a new one. Devices in one household must
+ * therefore have different names.
  */
 
 import type { GroceryItem, GroceryList } from '../data/list';
@@ -41,7 +46,19 @@ export function installWorldClock(world: SimWorld): jest.SpyInstance {
     .mockImplementation(() => world.now + (world.active?.skewMs ?? 0));
 }
 
-export function makeDev(world: SimWorld, name: string, skewMs = 0): SimDev {
+/**
+ * One isolated module registry per device NAME, reused across households.
+ * Devices must never share a registry (each needs its own store + clock
+ * singletons), but successive households can: a fresh registry per household
+ * kept every run's module graph alive, and the nightly 2000-run fuzz profile
+ * ran out of memory. Reusing a name inside one household would hand both
+ * devices the same store.
+ */
+const registries = new Map<string, Pick<SimDev, 'store' | 'clock'>>();
+
+function registryFor(name: string): Pick<SimDev, 'store' | 'clock'> {
+  const cached = registries.get(name);
+  if (cached) return cached;
   let store!: SimDev['store'];
   let clock!: SimDev['clock'];
   jest.isolateModules(() => {
@@ -50,10 +67,18 @@ export function makeDev(world: SimWorld, name: string, skewMs = 0): SimDev {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     clock = require('./clock');
   });
-  const dev: SimDev = { name, skewMs, store, clock, world };
+  const mods = { store, clock };
+  registries.set(name, mods);
+  return mods;
+}
+
+export function makeDev(world: SimWorld, name: string, skewMs = 0): SimDev {
+  const dev: SimDev = { name, skewMs, world, ...registryFor(name) };
   on(dev, () => {
-    clock.initClock(0, () => {});
-    store.setState({ lists: [], hydrated: true });
+    dev.clock._resetForTest();
+    dev.clock.initClock(0, () => {});
+    dev.store.setState(dev.store.getInitialState(), true);
+    dev.store.setState({ lists: [], hydrated: true });
   });
   return dev;
 }
