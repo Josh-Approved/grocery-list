@@ -28,7 +28,8 @@ import {
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../../App';
 import { useListsStore } from '../store/lists';
-import { exportLists, pickAndParseLists } from '../lib/transfer';
+import { useKitsStore } from '../store/kits';
+import { exportLists, pickAndParseLists, type ImportFile } from '../lib/transfer';
 import { AboutRow } from '../components/AboutRow';
 import { Wordmark } from '../components/Wordmark';
 import { LanguageSetting } from '../components/LanguageSetting';
@@ -59,6 +60,44 @@ import {
 import { boundedContent } from '../theme';
 import { useFeedback } from '../feedback/FeedbackProvider';
 
+/** What an import did, one sentence per line. */
+function importSummary(
+  file: ImportFile,
+  addedLists: number,
+  kits: { added: number; alreadyHere: number }
+): string {
+  if (file.outcome === 'cancelled') return t('settings.nothingImported');
+  if (file.outcome === 'unreadable') return t('settings.couldntRead');
+
+  const count = (n: number, key: string) =>
+    t(`settings.${key}${n === 1 ? 'One' : 'Other'}`, { count: n });
+  const lines: string[] = [];
+  if (addedLists > 0 && kits.added > 0) {
+    lines.push(
+      t('settings.addedBoth', {
+        lists: count(addedLists, 'countLists'),
+        kits: count(kits.added, 'countKits'),
+      })
+    );
+  } else if (addedLists > 0) {
+    lines.push(count(addedLists, 'addedLists'));
+  } else if (kits.added > 0) {
+    lines.push(count(kits.added, 'addedKits'));
+  }
+  if (kits.alreadyHere > 0) {
+    lines.push(
+      lines.length === 0 && !file.leftOut
+        ? t('settings.allHere')
+        : count(kits.alreadyHere, 'kitsHere')
+    );
+  }
+  if (lines.length === 0) {
+    return t(file.leftOut ? 'settings.couldntRead' : 'settings.emptyFile');
+  }
+  if (file.leftOut) lines.push(t('settings.partlyRead'));
+  return lines.join('\n');
+}
+
 type Props = NativeStackScreenProps<RootStackParamList, 'Settings'>;
 
 export default function SettingsScreen({ navigation }: Props) {
@@ -67,31 +106,25 @@ export default function SettingsScreen({ navigation }: Props) {
   const { open: openFeedback } = useFeedback();
   const lists = useListsStore((st) => st.lists);
   const importLists = useListsStore((st) => st.importLists);
+  const kits = useKitsStore((st) => st.kits);
+  const importKits = useKitsStore((st) => st.importKits);
   const [status, setStatus] = useState<string | null>(null);
   const [tipVisible, setTipVisible] = useState(false);
   const siriSupported = React.useMemo(() => isSiriSupported(), []);
 
   const onExport = useCallback(() => {
-    exportLists(lists).catch(() => setStatus(t('settings.couldntExport')));
-  }, [lists]);
+    exportLists(lists, kits).catch(() => setStatus(t('settings.couldntExport')));
+  }, [lists, kits]);
 
   const onImport = useCallback(async () => {
     try {
-      const incoming = await pickAndParseLists();
-      if (incoming.length === 0) {
-        setStatus(t('settings.nothingImported'));
-        return;
-      }
-      const n = importLists(incoming);
-      setStatus(
-        t(n === 1 ? 'settings.addedListsOne' : 'settings.addedListsOther', {
-          count: n,
-        })
-      );
+      const file = await pickAndParseLists(lists.map((l) => l.name));
+      const addedLists = importLists(file.lists);
+      setStatus(importSummary(file, addedLists, importKits(file.kits)));
     } catch {
       setStatus(t('settings.couldntRead'));
     }
-  }, [importLists]);
+  }, [lists, importLists, importKits]);
 
   return (
     <SafeAreaView style={s.safe} edges={['top', 'left', 'right', 'bottom']}>
@@ -110,26 +143,30 @@ export default function SettingsScreen({ navigation }: Props) {
       </View>
 
       <ScrollView contentContainerStyle={s.content}>
-        <Text style={s.sectionLabel}>{t('settings.appearance')}</Text>
+        <Text style={s.sectionLabel} accessibilityRole="header">{t('settings.appearance')}</Text>
         <AppearanceToggle />
 
-        <Text style={s.sectionLabel}>{t('settings.language')}</Text>
+        <Text style={s.sectionLabel} accessibilityRole="header">{t('settings.language')}</Text>
         <LanguageSetting />
 
         {siriSupported && (
           <>
-            <Text style={s.sectionLabel}>{t('settings.siri')}</Text>
+            <Text style={s.sectionLabel} accessibilityRole="header">{t('settings.siri')}</Text>
             <Text style={s.status}>{t('settings.siriHint')}</Text>
             <SiriSetting />
           </>
         )}
 
-        <Text style={s.sectionLabel}>{t('settings.yourData')}</Text>
+        <Text style={s.sectionLabel} accessibilityRole="header">{t('settings.yourData')}</Text>
         <AboutRow label={t('settings.exportLists')} icon={Upload} onPress={onExport} />
         <AboutRow label={t('settings.importLists')} icon={Download} onPress={onImport} />
-        {status ? <Text style={s.status}>{status}</Text> : null}
+        {status ? (
+          <Text style={s.status} accessibilityLiveRegion="polite">
+            {status}
+          </Text>
+        ) : null}
 
-        <Text style={s.sectionLabel}>{t('settings.about')}</Text>
+        <Text style={s.sectionLabel} accessibilityRole="header">{t('settings.about')}</Text>
         {TIP_JAR_ENABLED && <AboutRow label={t('about.support')} icon={HandHeart} onPress={() => setTipVisible(true)} />}
         <AboutRow label={t('about.feedback')} icon={Mail} onPress={() => openFeedback()} />
         <AboutRow label={t('about.review')} icon={Star} onPress={openReview} />

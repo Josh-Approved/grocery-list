@@ -25,7 +25,7 @@ export const TIP_JAR_ENABLED: boolean = true;
 export const STUDIO_URL = 'https://joshapproved.com';
 export const REPO_URL = 'https://github.com/josh-approved/grocery-list';
 export const PRIVACY_URL =
-  'https://github.com/josh-approved/grocery-list/blob/master/PRIVACY.md';
+  'https://github.com/josh-approved/grocery-list/blob/main/PRIVACY.md';
 
 /** `1.2.0 (47)` — read from the bundle at runtime, never hardcoded. */
 export function versionLabel(): string {

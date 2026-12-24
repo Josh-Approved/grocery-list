@@ -14,6 +14,7 @@
 
 import React from 'react';
 import { render, screen, userEvent } from '@testing-library/react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 jest.mock('expo-font', () => ({
   useFonts: () => [true, null],
@@ -27,6 +28,17 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 import { LanguageSetting } from '../LanguageSetting';
 import { setLocalePreference } from '../../i18n/localePreference';
 
+const picker = (
+  <SafeAreaProvider
+    initialMetrics={{
+      frame: { x: 0, y: 0, width: 390, height: 844 },
+      insets: { top: 47, left: 0, right: 0, bottom: 34 },
+    }}
+  >
+    <LanguageSetting />
+  </SafeAreaProvider>
+);
+
 // Reset the module-level locale store to System (English) between tests so each
 // starts from the known default.
 afterEach(() => {
@@ -36,7 +48,7 @@ afterEach(() => {
 describe('LanguageSetting', () => {
   it('opens the selection sheet when the trigger row is pressed', async () => {
     const user = userEvent.setup();
-    await render(<LanguageSetting />);
+    await render(picker);
 
     // The trigger is a button labelled "Language, <current>" (default System).
     await user.press(screen.getByRole('button', { name: 'Language, System' }));
@@ -47,7 +59,7 @@ describe('LanguageSetting', () => {
 
   it('selects a language and closes the sheet when an option is pressed', async () => {
     const user = userEvent.setup();
-    await render(<LanguageSetting />);
+    await render(picker);
 
     await user.press(screen.getByRole('button', { name: 'Language, System' }));
     // Spanish autonym is "Español" (grocery-list ships translations).
@@ -60,7 +72,7 @@ describe('LanguageSetting', () => {
 
   it('closes without changing the language when the scrim (Cancel) is pressed', async () => {
     const user = userEvent.setup();
-    await render(<LanguageSetting />);
+    await render(picker);
 
     await user.press(screen.getByRole('button', { name: 'Language, System' }));
     // The scrim carries the Cancel accessibility label.
@@ -73,7 +85,7 @@ describe('LanguageSetting', () => {
 
   it('closes without changing the language when Done (the X) is pressed', async () => {
     const user = userEvent.setup();
-    await render(<LanguageSetting />);
+    await render(picker);
 
     await user.press(screen.getByRole('button', { name: 'Language, System' }));
     await user.press(screen.getByRole('button', { name: 'Done' }));
@@ -84,7 +96,7 @@ describe('LanguageSetting', () => {
 
   it('can select a different language on a later open', async () => {
     const user = userEvent.setup();
-    await render(<LanguageSetting />);
+    await render(picker);
 
     await user.press(screen.getByRole('button', { name: 'Language, System' }));
     await user.press(screen.getByRole('radio', { name: 'Deutsch' }));

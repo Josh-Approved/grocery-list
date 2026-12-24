@@ -68,7 +68,9 @@ jest.mock('../../siri', () => ({
 }));
 jest.mock('../../lib/transfer', () => ({
   exportLists: jest.fn(() => Promise.resolve()),
-  pickAndParseLists: jest.fn(() => Promise.resolve([])),
+  pickAndParseLists: jest.fn(() =>
+    Promise.resolve({ outcome: 'cancelled', lists: [], kits: [], leftOut: false })
+  ),
 }));
 jest.mock('../../lib/links', () => ({
   ...jest.requireActual('../../lib/links'),

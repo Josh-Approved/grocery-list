@@ -28,6 +28,7 @@ import { t } from '../i18n';
 import {
   makeDialogStyles as makeStyles,
   useReducedMotion,
+  useSheetBottom,
   type ActionOption,
   type MenuState,
   type PromptConfig,
@@ -37,7 +38,7 @@ import {
 } from './dialogShared';
 
 // Re-exported: app screens import these from here.
-export { useReducedMotion, type ActionOption };
+export { useReducedMotion, useSheetBottom, type ActionOption };
 
 // ---------------------------------------------------------------------------
 // Action menu
@@ -49,6 +50,7 @@ export function useActionMenu(): {
 } {
   const { c } = useTheme();
   const s = makeStyles(c);
+  const sheetBottom = useSheetBottom();
   const reduced = useReducedMotion();
   const [state, setState] = useState<MenuState>({ visible: false, options: [] });
 
@@ -84,7 +86,10 @@ export function useActionMenu(): {
         accessibilityRole="button"
         accessibilityLabel={t('common.closeMenu')}
       >
-        <Pressable style={s.sheet} onPress={(e) => e.stopPropagation()}>
+        <Pressable
+          style={[s.sheet, { paddingBottom: sheetBottom }]}
+          onPress={(e) => e.stopPropagation()}
+        >
           {state.title ? (
             <Text style={s.sheetTitle} accessibilityRole="header">
               {state.title}

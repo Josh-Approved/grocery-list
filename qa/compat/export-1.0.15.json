@@ -1,0 +1,130 @@
+{
+  "app": "grocery-list",
+  "version": 1,
+  "exportedAt": 1796893207000,
+  "lists": [
+    {
+      "id": "lmx4guszc-3-8jx2ae",
+      "name": "Weekly shop",
+      "nameUpdatedAt": 1798009047214,
+      "items": [
+        {
+          "id": "imx4gutr4-4-bek31u",
+          "name": "",
+          "quantity": 1,
+          "category": "Bakery",
+          "checked": false,
+          "addedAt": 1797231447215,
+          "updatedAt": 1797231447217,
+          "checkedUpdatedAt": 1797231447215,
+          "deletedAt": 1797231447217
+        },
+        {
+          "id": "imxhbtffs-5-e973tb",
+          "name": "Milk",
+          "quantity": 2,
+          "category": "Dairy & eggs",
+          "checked": false,
+          "checkedUpdatedAt": 1798009047219,
+          "addedAt": 1798009047219,
+          "updatedAt": 1798009047221
+        },
+        {
+          "id": "imxhbtg7k-6-h3u4ks",
+          "name": "Apples",
+          "quantity": 1,
+          "category": "Produce",
+          "checked": false,
+          "checkedUpdatedAt": 1798009047223,
+          "addedAt": 1798009047223,
+          "updatedAt": 1798009047225,
+          "note": "The crisp green ones"
+        },
+        {
+          "id": "imxhbtgzc-7-jyh5c9",
+          "name": "Olives",
+          "quantity": 1,
+          "category": "Deli",
+          "checked": false,
+          "checkedUpdatedAt": 1798009047228,
+          "addedAt": 1798009047228,
+          "updatedAt": 1798009047228
+        },
+        {
+          "id": "imxhbthr4-8-mt463p",
+          "name": "Eggs",
+          "quantity": 1,
+          "category": "Dairy & eggs",
+          "checked": true,
+          "checkedUpdatedAt": 1798009047232,
+          "addedAt": 1798009047230,
+          "updatedAt": 1798009047230,
+          "checkedAt": 1798009047232
+        },
+        {
+          "id": "imxhbtiiw-9-pnr6v6",
+          "name": "Birthday present",
+          "quantity": 1,
+          "category": "Other",
+          "checked": false,
+          "checkedUpdatedAt": 1798009047234,
+          "addedAt": 1798009047234,
+          "updatedAt": 1798009047236,
+          "deletedAt": 1798009047236
+        }
+      ],
+      "categoryOrder": [
+        "Produce",
+        "Bakery",
+        "Meat & seafood",
+        "Dairy & eggs",
+        "Frozen",
+        "Pantry",
+        "Snacks",
+        "Beverages",
+        "Household",
+        "Personal care",
+        "Deli",
+        "Other"
+      ],
+      "createdAt": 1798009047214,
+      "updatedAt": 1798009047237,
+      "shareIdentity": {
+        "secret": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        "createdAt": 1796893200000
+      }
+    },
+    {
+      "id": "lmx4gurfs-1-2un0rg",
+      "name": "Party",
+      "nameUpdatedAt": 1798009047211,
+      "items": [
+        {
+          "id": "imx4gus7k-2-5pa1ix",
+          "name": "Crisps",
+          "quantity": 1,
+          "category": "Snacks",
+          "checked": false,
+          "checkedUpdatedAt": 1798009047212,
+          "addedAt": 1798009047212,
+          "updatedAt": 1798009047212
+        }
+      ],
+      "categoryOrder": [
+        "Produce",
+        "Bakery",
+        "Meat & seafood",
+        "Dairy & eggs",
+        "Frozen",
+        "Pantry",
+        "Snacks",
+        "Beverages",
+        "Household",
+        "Personal care",
+        "Other"
+      ],
+      "createdAt": 1798009047211,
+      "updatedAt": 1798009047213
+    }
+  ]
+}

@@ -116,6 +116,20 @@ export function clampQty(n: number): number {
   return Math.min(MAX_QTY, Math.max(1, Math.round(n)));
 }
 
+/** A joined list is only a stand-in until the real one arrives. Its date counts
+ *  changes from 0 instead of telling the time, and stays below this. */
+const STAND_IN_DATES = 1_000_000;
+
+/** The list's own date after a change to it. The aisle order goes by that date,
+ *  so a stand-in must keep losing to the real list whatever is done to it
+ *  meanwhile: adding or ticking an item dates the item and leaves the list's
+ *  date alone. Moving the aisles counts up by one, enough to win on phones that
+ *  hold nothing but stand-ins. */
+export function listDateAfter(before: GroceryList, after: GroceryList): number {
+  if (!before.shareIdentity || before.updatedAt >= STAND_IN_DATES) return clockNow();
+  return before.updatedAt + (after.categoryOrder === before.categoryOrder ? 0 : 1);
+}
+
 // ---------------------------------------------------------------------------
 // Selectors (pure)
 // ---------------------------------------------------------------------------
@@ -309,4 +323,22 @@ export function healFutureStamps(list: GroceryList, cap: number): GroceryList {
     createdAt: clampTs(list.createdAt),
     items,
   };
+}
+
+/** The newest stamp anywhere in a list. The logical clock is moved past it, so
+ *  the next edit made here is dated after everything this phone has seen. The
+ *  check stamps are read explicitly: they do NOT ride `updatedAt`. */
+export function latestStamp(list: GroceryList): number {
+  // Lists from old versions have no name clock.
+  let latest = Math.max(list.updatedAt, list.nameUpdatedAt ?? 0);
+  for (const it of list.items) {
+    latest = Math.max(
+      latest,
+      it.updatedAt,
+      it.checkedUpdatedAt ?? 0,
+      it.checkedAt ?? 0,
+      it.deletedAt ?? 0
+    );
+  }
+  return latest;
 }

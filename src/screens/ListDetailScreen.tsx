@@ -58,7 +58,7 @@ import { categoryLabel, type Category } from '../data/categories';
 import { Snackbar } from '../components/Snackbar';
 import { SwipeRow } from '../components/SwipeRow';
 import { SyncStatusBar } from '../components/SyncStatusBar';
-import { useActionMenu, usePrompt } from '../components/Dialogs';
+import { useActionMenu, usePrompt, useConfirm } from '../components/Dialogs';
 import { useItemEditor } from '../components/ItemEditor';
 import AddItemsSheet from '../components/AddItemsSheet';
 import { t, pickLocale, getLocale, CANONICAL_LOCALES } from '../i18n';
@@ -114,6 +114,7 @@ export default function ListDetailScreen({ route, navigation }: Props) {
 
   const menu = useActionMenu();
   const prompt = usePrompt();
+  const confirm = useConfirm();
   const { open: openEditor, element: editorElement } = useItemEditor();
   const [addSheetOpen, setAddSheetOpen] = useState(false);
   // Checked items move into a group that's open by default — crossing
@@ -282,16 +283,24 @@ export default function ListDetailScreen({ route, navigation }: Props) {
         {
           label: t('detail.deleteList'),
           destructive: true,
-          onPress: () => {
-            deleteList(listId);
-            navigation.goBack();
-          },
+          onPress: () =>
+            confirm.open({
+              title: t('detail.deleteList'),
+              message: t('detail.deleteListConfirm'),
+              confirmLabel: t('common.delete'),
+              destructive: true,
+              onConfirm: () => {
+                deleteList(listId);
+                navigation.goBack();
+              },
+            }),
         },
       ],
     });
   }, [
     menu,
     prompt,
+    confirm,
     list,
     stats.checked,
     staples.length,
@@ -567,6 +576,7 @@ export default function ListDetailScreen({ route, navigation }: Props) {
 
       {menu.element}
       {prompt.element}
+      {confirm.element}
       {editorElement}
     </SafeAreaView>
   );

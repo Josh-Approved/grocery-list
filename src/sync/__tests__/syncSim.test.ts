@@ -23,9 +23,10 @@
  */
 import { LogicalClock } from '../clock';
 import { mergeList } from '../merge';
+import { receivedList } from '../validate';
 import type { GroceryItem, GroceryList } from '../../data/list';
 
-const SECRET = 'sim-secret';
+const SECRET = 'Q'.repeat(43) + '='; // 32 bytes in base64, like every real one
 
 /** Deterministic PRNG (mulberry32) — seeded so failures are replayable. */
 function rng(seed: number) {
@@ -145,6 +146,8 @@ class SimDevice {
   }
 
   receive(remote: GroceryList): void {
+    // The incoming check must leave alone everything the app itself makes.
+    if (receivedList(remote) !== remote) throw new Error('the incoming check changed a healthy list');
     let max = Math.max(remote.updatedAt, remote.nameUpdatedAt);
     for (const it of remote.items) max = Math.max(max, it.updatedAt, it.deletedAt ?? 0);
     this.clock.observe(max);

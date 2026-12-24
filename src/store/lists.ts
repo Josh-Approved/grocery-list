@@ -17,6 +17,8 @@ import {
   clampQty,
   findActiveByName,
   healFutureStamps,
+  latestStamp,
+  listDateAfter,
   makeItem,
   makeList,
   pruneTombstones,
@@ -24,8 +26,9 @@ import {
 } from '../data/list';
 import { isBuiltinCategory, type Category } from '../data/categories';
 import { makeId } from '../lib/id';
-import { makeShareIdentity } from '../sync/share';
+import { canSyncWith, isValidShareSecret, makeShareIdentity } from '../sync/share';
 import { mergeList } from '../sync/merge';
+import { usableList } from '../sync/validate';
 import {
   now as clockNow,
   initClock,
@@ -42,7 +45,8 @@ import {
   getSyncMeta,
   setSyncMeta,
 } from './db';
-import { logEvent, logError } from '../feedback/log';
+import { containListeners, readSaved } from './safety';
+import { logEvent, logError, logWarn } from '../feedback/log';
 import { QA_MODE } from '../qa/qaMode';
 import { qaLists } from '../qa/fixtures';
 
@@ -160,8 +164,9 @@ interface ListsState {
   shareList: (listId: string) => string | null;
   /** Create a local list paired to an existing shared secret (tapped link /
    *  scanned QR). Idempotent: re-joining the same secret returns the list
-   *  already paired to it. Returns the local list id. */
-  joinShared: (secret: string) => string;
+   *  already paired to it. Returns the local list id, or null (and changes
+   *  nothing) when the secret isn't a real key. */
+  joinShared: (secret: string) => string | null;
   /** Merge an incoming remote copy, matched by shared secret (NOT id —
    *  devices have independent local ids). Conflict-free per merge.ts. */
   mergeRemoteList: (remote: GroceryList) => void;
@@ -186,14 +191,31 @@ function persist(list: GroceryList): void {
   });
 }
 
-export const useListsStore = create<ListsState>()((set, get) => {
-  /** Map one list by id through `fn`, bump its updatedAt, persist. */
+/** One saved list, checked and tidied. Null when it can't be read. */
+function readSavedList(raw: unknown, now: number): GroceryList | null {
+  const list = usableList(raw);
+  if (!list) return null;
+  if (!list.shareIdentity && (raw as GroceryList).shareIdentity !== undefined) {
+    logWarn('share', 'a saved sharing key could not work: list kept, sharing removed');
+  }
+  // Clamp far-future stamps (poison left by the pre-logical-clock skew era —
+  // they'd keep beating fresh edits until real time caught up) and prune old
+  // tombstones (an unpruned list grows until public relays reject its
+  // published state).
+  return pruneTombstones(healFutureStamps(list, now + MAX_SKEW_MS), now);
+}
+
+export const useListsStore = create<ListsState>()((set, get, api) => {
+  containListeners('lists', api);
+
+  /** Map one list by id through `fn`, date it (see listDateAfter), persist. */
   function mutate(id: string, fn: (l: GroceryList) => GroceryList): void {
     let updated: GroceryList | undefined;
     set((s) => ({
       lists: s.lists.map((l) => {
         if (l.id !== id) return l;
-        updated = { ...fn(l), updatedAt: clockNow() };
+        const next = fn(l);
+        updated = { ...next, updatedAt: listDateAfter(l, next) };
         return updated;
       }),
     }));
@@ -232,37 +254,23 @@ export const useListsStore = create<ListsState>()((set, get) => {
         setSyncMeta('clock', String(v)).catch(() => {});
       };
       try {
-        const [persistedClock, loaded] = await Promise.all([
-          getSyncMeta('clock'),
+        const [persistedClock, saved] = await Promise.all([
+          getSyncMeta('clock').catch(() => null), // the lists carry stamps of their own
           loadAllLists(),
         ]);
-        // Hygiene before anything reads the data: clamp far-future stamps
-        // (poison left by the pre-logical-clock skew era — they'd keep beating
-        // fresh edits until real time caught up) and prune old tombstones (an
-        // unpruned list grows until public relays reject its published state).
+        // Hygiene before anything reads the data, one list at a time.
         const phys = Date.now();
-        const healed = loaded.map((l) =>
-          pruneTombstones(healFutureStamps(l, phys + MAX_SKEW_MS), phys)
+        const { records: healed, changed: hygieneChanged } = readSaved('lists', saved, (raw) =>
+          readSavedList(raw, phys)
         );
-        const hygieneChanged = healed.filter((l, i) => l !== loaded[i]);
 
         // Initialise the skew-resistant clock above both the persisted
         // high-water mark and anything already on disk, so a post-update /
         // post-restore install never stamps an edit below its own stored data
         // (which would let stale local state lose to — or beat — a peer wrongly).
-        let maxTs = persistedClock ? Number(persistedClock) || 0 : 0;
-        for (const l of healed) {
-          maxTs = Math.max(maxTs, l.updatedAt, l.nameUpdatedAt);
-          for (const it of l.items) {
-            maxTs = Math.max(
-              maxTs,
-              it.updatedAt,
-              it.checkedUpdatedAt ?? 0,
-              it.deletedAt ?? 0
-            );
-          }
-        }
-        initClock(maxTs, persistClock);
+        let newest = persistedClock ? Number(persistedClock) || 0 : 0;
+        for (const l of healed) newest = Math.max(newest, latestStamp(l));
+        initClock(newest, persistClock);
 
         // QA capture boots cleared (clearState:true); seed deterministic data so
         // every screen is screenshot-ready without typing live. Compile-time
@@ -643,7 +651,8 @@ export const useListsStore = create<ListsState>()((set, get) => {
     shareList: (listId) => {
       const list = get().lists.find((l) => l.id === listId);
       if (!list) return null;
-      if (list.shareIdentity) return list.shareIdentity.secret;
+      const secret = list.shareIdentity?.secret;
+      if (canSyncWith(secret)) return secret;
       const identity = makeShareIdentity();
       // The share/join pair is the app's hardest support surface, so both ends
       // leave a mark. The SECRET is never logged — only that sharing began.
@@ -653,6 +662,10 @@ export const useListsStore = create<ListsState>()((set, get) => {
     },
 
     joinShared: (secret) => {
+      if (!isValidShareSecret(secret)) {
+        logWarn('share', 'refused an invite: its key could not work');
+        return null;
+      }
       const existing = get().lists.find(
         (l) => l.shareIdentity?.secret === secret
       );
@@ -663,8 +676,11 @@ export const useListsStore = create<ListsState>()((set, get) => {
         // "Shared list" is only a placeholder shown until the first sync
         // arrives. nameUpdatedAt:0 makes it lose the name merge to whatever
         // the list is actually called, so joining never renames the other
-        // person's list — they keep the name they chose.
+        // person's list — they keep the name they chose. updatedAt:0 does the
+        // same for the aisle order, which goes by the list's own date, and it
+        // stays low until the real list is here (see listDateAfter).
         nameUpdatedAt: 0,
+        updatedAt: 0,
         shareIdentity: { secret, createdAt: clockNow() },
       };
       logEvent('share', 'joined a shared list');
@@ -690,20 +706,7 @@ export const useListsStore = create<ListsState>()((set, get) => {
       // Advance our clock past every timestamp in the incoming copy, so our
       // NEXT local edit out-clocks whatever the peer last did — this is what
       // turns "fastest wall clock wins" into "last action in causal order wins".
-      // The check clock is scanned explicitly: it does NOT ride updatedAt, and
-      // relying on the list-level stamp to transitively cover it would be an
-      // unwritten invariant.
-      let remoteMax = Math.max(healed.updatedAt, healed.nameUpdatedAt);
-      for (const it of healed.items) {
-        remoteMax = Math.max(
-          remoteMax,
-          it.updatedAt,
-          it.checkedUpdatedAt ?? 0,
-          it.checkedAt ?? 0,
-          it.deletedAt ?? 0
-        );
-      }
-      observeClock(remoteMax);
+      observeClock(latestStamp(healed));
       const merged = mergeList(local, healed);
       // A converged echo (peer answering hello, reconnect force-publish) must
       // not cost a store update + full-list SQLite write + re-render.

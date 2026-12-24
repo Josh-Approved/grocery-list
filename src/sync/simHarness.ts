@@ -21,6 +21,7 @@
  */
 
 import type { GroceryItem, GroceryList } from '../data/list';
+import { receivedList } from './validate';
 
 export interface SimWorld {
   now: number;
@@ -107,11 +108,16 @@ export function snapshot(dev: SimDev, secret: string): GroceryList {
   return JSON.parse(JSON.stringify(sharedListOf(dev, secret))) as GroceryList;
 }
 
-/** Deliver an arbitrary (possibly stale) payload to a device. */
+/** Deliver an arbitrary (possibly stale) payload to a device. Every one goes
+ *  past the engine's incoming check first, which must leave it alone: phones
+ *  only agree if they all merge exactly what was sent. */
 export function deliverPayload(
   to: SimDev,
   payload: GroceryList
 ): void {
+  if (receivedList(payload) !== payload) {
+    throw new Error('the incoming check changed a list the app itself made');
+  }
   on(to, () => to.store.getState().mergeRemoteList(payload));
 }
 

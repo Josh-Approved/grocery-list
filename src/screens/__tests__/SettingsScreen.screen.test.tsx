@@ -2,7 +2,7 @@
  * Screen test — SettingsScreen action coverage (Uplevel-3 T3).
  *
  * Renders the real Settings/About screen and exercises every user-facing
- * action: Back (goBack), Export lists, Import lists, Support (tip jar),
+ * action: Back (goBack), Export, Import, Support (tip jar),
  * Send feedback, Leave a review, Privacy, Source code, Acknowledgements
  * (navigate), and the "Learn more" studio link. Queried by role/label only —
  * no testID, no snapshot.
@@ -48,7 +48,12 @@ jest.mock('../../store/db', () => ({
 // the row is wired to the handler, and (import) that its result reaches state.
 jest.mock('../../lib/transfer', () => ({
   exportLists: jest.fn(async () => {}),
-  pickAndParseLists: jest.fn(async () => []),
+  pickAndParseLists: jest.fn(async () => ({
+    outcome: 'cancelled',
+    lists: [],
+    kits: [],
+    leftOut: false,
+  })),
 }));
 
 // Preserve the real link constants/version; spy on the link-out functions so we
@@ -119,23 +124,28 @@ describe('SettingsScreen', () => {
     expect(navigation.goBack).toHaveBeenCalledTimes(1);
   });
 
-  it('exports lists from the Export row', async () => {
+  it('exports from the Export row', async () => {
     const { exportLists } = require('../../lib/transfer');
     const user = userEvent.setup();
     await renderScreen();
 
-    await user.press(screen.getByRole('button', { name: 'Export lists' }));
+    await user.press(screen.getByRole('button', { name: 'Export lists and kits' }));
     expect(exportLists).toHaveBeenCalledTimes(1);
   });
 
   it('imports lists from the Import row and reports the count', async () => {
     // The picker returns one list; importLists must fold it into state and the
     // screen must show the added-count status.
-    (pickAndParseLists as jest.Mock).mockResolvedValueOnce([makeList('Imported')]);
+    (pickAndParseLists as jest.Mock).mockResolvedValueOnce({
+      outcome: 'read',
+      lists: [makeList('Imported')],
+      kits: [],
+      leftOut: false,
+    });
     const user = userEvent.setup();
     await renderScreen();
 
-    await user.press(screen.getByRole('button', { name: 'Import lists' }));
+    await user.press(screen.getByRole('button', { name: 'Import lists and kits' }));
 
     await waitFor(() =>
       expect(useListsStore.getState().lists.map((l) => l.name)).toContain(

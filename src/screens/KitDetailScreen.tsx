@@ -23,7 +23,7 @@ import { visibleKitItems, kitItemCount, type KitItem } from '../data/kit';
 import { Snackbar } from '../components/Snackbar';
 import { SwipeRow } from '../components/SwipeRow';
 import { Stepper } from '../components/Stepper';
-import { useActionMenu, usePrompt } from '../components/Dialogs';
+import { useActionMenu, usePrompt, useConfirm } from '../components/Dialogs';
 import AddIngredientsSheet from '../components/AddIngredientsSheet';
 import { t } from '../i18n';
 import {
@@ -56,6 +56,7 @@ export default function KitDetailScreen({ route, navigation }: Props) {
 
   const menu = useActionMenu();
   const prompt = usePrompt();
+  const confirm = useConfirm();
   const [addOpen, setAddOpen] = useState(false);
   const [snack, setSnack] = useState<{ message: string; undo: () => void } | null>(
     null
@@ -134,14 +135,21 @@ export default function KitDetailScreen({ route, navigation }: Props) {
         {
           label: t('kits.deleteKit'),
           destructive: true,
-          onPress: () => {
-            deleteKit(kitId);
-            navigation.goBack();
-          },
+          onPress: () =>
+            confirm.open({
+              title: t('kits.deleteKit'),
+              message: t('kits.deleteKitConfirm'),
+              confirmLabel: t('common.delete'),
+              destructive: true,
+              onConfirm: () => {
+                deleteKit(kitId);
+                navigation.goBack();
+              },
+            }),
         },
       ],
     });
-  }, [menu, prompt, kit, renameKit, duplicateKit, deleteKit, navigation, kitId]);
+  }, [menu, prompt, confirm, kit, renameKit, duplicateKit, deleteKit, navigation, kitId]);
 
   const renderItem = useCallback(
     ({ item }: { item: KitItem }) => (
@@ -291,6 +299,7 @@ export default function KitDetailScreen({ route, navigation }: Props) {
 
       {menu.element}
       {prompt.element}
+      {confirm.element}
     </SafeAreaView>
   );
 }

@@ -29,7 +29,16 @@ Requires Node and the Expo tooling (plus Xcode for the iOS simulator, or Android
 
 ## Privacy
 
-Your data stays with you. When you share a list, changes pass between your phones end-to-end encrypted, through free public infrastructure we don't run and can't read. No accounts, no tracking, no analytics. See [PRIVACY.md](PRIVACY.md).
+We never see your lists or kits. When you share a list, changes pass between your phones end-to-end encrypted, through free public infrastructure we don't run and can't read. No accounts, no ads, and we don't track what you do.
+
+Four things to know:
+
+- **Sharing a list shares all of your kits.** Everyone on the list gets your whole kit collection and you get theirs. Everyone's phone passes kits on to anyone else they share a list with, so yours can reach people you never shared with. If anyone edits or deletes a kit, the same happens for the others.
+- **Files exported from version 1.0.15 or earlier hold the key to every shared list in them.** Anyone who has one of those files can open those lists, change them, and get your kits, even after you update the app. [PRIVACY.md](PRIVACY.md#files-you-export) says what you can do.
+- **Version 1.0.15 and earlier check for updates each time they start.** That goes to Expo, which makes the update tool, with a random ID for your copy of the app and, if the last start failed, part of the error message. Later versions don't contact Expo.
+- **On Android, scanning a share code uses Google's scanner.** The picture stays on your phone, but the scanner tells Google your phone model, a random ID and how well it's working. Like any connection, it also shows Google your internet address.
+
+[PRIVACY.md](PRIVACY.md) has the rest, including the other companies involved.
 
 ## License
 

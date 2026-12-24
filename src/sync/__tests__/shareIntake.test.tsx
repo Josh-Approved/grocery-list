@@ -44,7 +44,7 @@ import { buildShareLink } from '../share';
 import { useListsStore } from '../../store/lists';
 import { makeList } from '../../data/list';
 
-const SECRET = 'S'.repeat(44); // plausible base64 length
+const SECRET = 'Q'.repeat(43) + '='; // 32 bytes in base64, like every real one
 
 let initialUrl: string | null = null;
 let urlListener: ((e: { url: string }) => void) | null = null;
@@ -182,5 +182,60 @@ describe('warm start (the app was already running)', () => {
     });
     expect(join).toHaveBeenCalledTimes(1);
     expect(join).toHaveBeenCalledWith(SECRET);
+  });
+});
+
+describe('an invite that cannot work', () => {
+  const CUT_SHORT = buildShareLink(SECRET).slice(0, -12);
+
+  it('joins nothing and tells the person, once', async () => {
+    const join = jest.fn(() => 'id-5');
+    const onBadLink = jest.fn();
+    initialUrl = CUT_SHORT;
+    await renderHook(() =>
+      useShareLinkIntake({ ready: true, join, open: () => true, onBadLink })
+    );
+    await act(async () => {
+      urlListener!({ url: CUT_SHORT }); // some Android versions deliver it twice
+    });
+    expect(join).not.toHaveBeenCalled();
+    expect(onBadLink).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits to say so until the app is ready', async () => {
+    initialUrl = CUT_SHORT;
+    const onBadLink = jest.fn();
+    const { rerender } = await renderHook(
+      ({ ready }: { ready: boolean }) =>
+        useShareLinkIntake({ ready, join: () => 'id-6', open: () => true, onBadLink }),
+      { initialProps: { ready: false } }
+    );
+    expect(onBadLink).not.toHaveBeenCalled();
+    await rerender({ ready: true });
+    expect(onBadLink).toHaveBeenCalledTimes(1);
+  });
+
+  it('says so when the store refuses the key, and opens nothing', async () => {
+    const open = jest.fn(() => true);
+    const onBadLink = jest.fn();
+    await renderHook(() => useShareLinkIntake({ ready: true, join: () => null, open, onBadLink }));
+    await act(async () => {
+      urlListener!({ url: buildShareLink(SECRET) });
+    });
+    expect(open).not.toHaveBeenCalled();
+    expect(onBadLink).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not get in the way of a good link right after it', async () => {
+    const join = jest.fn(() => 'id-7');
+    const open = jest.fn(() => true);
+    // Apps that don't pass onBadLink keep working: a bad link just does nothing.
+    await renderHook(() => useShareLinkIntake({ ready: true, join, open }));
+    await act(async () => {
+      urlListener!({ url: CUT_SHORT });
+      urlListener!({ url: buildShareLink(SECRET) });
+    });
+    expect(join).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledWith('id-7');
   });
 });

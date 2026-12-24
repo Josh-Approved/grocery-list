@@ -129,6 +129,16 @@ describe('ShareScreen', () => {
     expect(navigation.goBack).toHaveBeenCalledTimes(1);
   });
 
+  it('says that kits are shared too, when sharing and when scanning', async () => {
+    const list = seedList();
+    const user = userEvent.setup();
+    await renderScreen(list.id);
+    expect(screen.getByText(/also gets all of your kits/)).toBeOnTheScreen();
+
+    await user.press(screen.getByRole('button', { name: 'Scan a code instead' }));
+    expect(await screen.findByText(/also gets all of your kits/)).toBeOnTheScreen();
+  });
+
   it('opens the OS share sheet with the pairing link on Send link', async () => {
     const list = seedList();
     const shareSpy = jest

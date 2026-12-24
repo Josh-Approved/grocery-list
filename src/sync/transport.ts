@@ -77,6 +77,13 @@ export const STORED_KIND = 30078;
 export const STORED_WINDOW_S = 21 * 24 * 3600;
 /** Live window: a courier only needs to cover a reconnect blip. */
 const LIVE_WINDOW_S = 120;
+/** The longest frame we read. Anything longer is dropped before it is parsed or
+ *  decrypted. Set just above the most any relay here accepts (1,000,000
+ *  characters by their own published limits, read 2026-12-23; the rest stop at
+ *  131,072 or 524,288), so nothing a phone managed to send is ever refused. */
+export const MAX_FRAME_CHARS = 1024 * 1024;
+/** Event ids are remembered to spot repeats; a real one is 64 characters. */
+const MAX_ID_CHARS = 128;
 
 interface NostrEvent {
   id: string;
@@ -88,17 +95,37 @@ interface NostrEvent {
   sig: string;
 }
 
+/** The event in a relay's frame, or null unless every field we go on to read
+ *  is what it should be. A date in the future is fine: it means the sender's
+ *  clock is fast, and dropping it would stop that phone from syncing. */
+function readEvent(value: unknown): NostrEvent | null {
+  if (!value || typeof value !== 'object') return null;
+  const ev = value as Partial<NostrEvent>;
+  const ok =
+    (ev.kind === LIVE_KIND || ev.kind === STORED_KIND) &&
+    typeof ev.id === 'string' &&
+    ev.id.length <= MAX_ID_CHARS &&
+    typeof ev.pubkey === 'string' &&
+    typeof ev.content === 'string' &&
+    typeof ev.created_at === 'number' &&
+    Number.isFinite(ev.created_at) &&
+    ev.created_at >= 0 &&
+    Array.isArray(ev.tags) &&
+    ev.tags.every((tag) => Array.isArray(tag) && tag.every((part) => typeof part === 'string'));
+  return ok ? (ev as NostrEvent) : null;
+}
+
 export class DropBoxTransport {
   private sockets: WebSocket[] = [];
   private openSockets = new Set<WebSocket>();
   private seen = new Set<string>();
   private mine = new Set<string>();
-  /** Per published event id: whether any relay accepted, how many rejected,
+  /** Per published event id: whether any relay accepted, which ones rejected,
    *  and how many sockets the event was actually SENT to — the rejection
    *  threshold must count recipients, not currently-open sockets (a relay
    *  that connected after the publish never got the event and will never
    *  OK it). */
-  private ackState = new Map<string, { ok: boolean; rejects: number; sent: number }>();
+  private ackState = new Map<string, { ok: boolean; rejects: Set<WebSocket>; sent: number }>();
   /** Last created_at we signed, per `d` tag: a replaceable slot must never
    *  see two of our events with the same second (the relay keeps the newer
    *  one, and "same second" is a coin toss), and must never go backwards if
@@ -111,9 +138,9 @@ export class DropBoxTransport {
 
   /**
    * @param onMessage  delivers each peer ciphertext (already deduped; never
-   *   our own deposits) with the time the peer published it (ms) — for a
-   *   replayed slot that is hours or days ago, which is exactly what the UI's
-   *   "last heard from the other phone" should say.
+   *   our own deposits) with the time the peer published it (ms, never later
+   *   than now) — for a replayed slot that is hours or days ago, which is
+   *   exactly what the UI's "last heard from the other phone" should say.
    * @param onConnect  fires when the transport goes from fully-offline to
    *   having at least one live relay (initial connect AND every reconnect after
    *   a full drop). The engine uses this to re-deposit its state and announce
@@ -145,6 +172,15 @@ export class DropBoxTransport {
     for (const url of RELAYS) this.connect(url);
   }
 
+  /** Run a socket's handler so that nothing it throws gets out. */
+  private contained(work: () => void): void {
+    try {
+      work();
+    } catch {
+      console.warn('shared-sync: a socket handler failed');
+    }
+  }
+
   private connect(url: string): void {
     if (this.closed) return;
     let ws: WebSocket;
@@ -154,32 +190,13 @@ export class DropBoxTransport {
       return;
     }
     this.sockets.push(ws);
-    ws.onopen = () => {
-      const now = Math.floor(Date.now() / 1000);
-      ws.send(
-        JSON.stringify([
-          'REQ',
-          this.subId,
-          { kinds: [LIVE_KIND], '#t': [this.channel], since: now - LIVE_WINDOW_S },
-          {
-            kinds: [STORED_KIND],
-            '#t': [this.channel],
-            since: now - STORED_WINDOW_S,
-            limit: 16,
-          },
-        ])
-      );
-      const wasOffline = this.openSockets.size === 0;
-      this.openSockets.add(ws);
-      this.onStatus?.(this.openSockets.size);
-      if (wasOffline && !this.closed) this.onConnect?.();
-    };
-    ws.onmessage = (e) => this.onWire(String(e.data));
+    ws.onopen = () => this.contained(() => this.onOpen(ws));
+    ws.onmessage = (e) => this.contained(() => this.onWire(e.data, ws));
     ws.onclose = () => {
-      const had = this.openSockets.delete(ws);
-      if (had) this.onStatus?.(this.openSockets.size);
       this.sockets = this.sockets.filter((s) => s !== ws);
       if (!this.closed) setTimeout(() => this.connect(url), 4000);
+      const had = this.openSockets.delete(ws);
+      if (had) this.contained(() => this.onStatus?.(this.openSockets.size));
     };
     ws.onerror = () => {
       try {
@@ -190,7 +207,29 @@ export class DropBoxTransport {
     };
   }
 
-  private onWire(data: string): void {
+  private onOpen(ws: WebSocket): void {
+    const now = Math.floor(Date.now() / 1000);
+    ws.send(
+      JSON.stringify([
+        'REQ',
+        this.subId,
+        { kinds: [LIVE_KIND], '#t': [this.channel], since: now - LIVE_WINDOW_S },
+        {
+          kinds: [STORED_KIND],
+          '#t': [this.channel],
+          since: now - STORED_WINDOW_S,
+          limit: 16,
+        },
+      ])
+    );
+    const wasOffline = this.openSockets.size === 0;
+    this.openSockets.add(ws);
+    this.contained(() => this.onStatus?.(this.openSockets.size));
+    if (wasOffline && !this.closed) this.onConnect?.();
+  }
+
+  private onWire(data: unknown, ws: WebSocket): void {
+    if (typeof data !== 'string' || data.length > MAX_FRAME_CHARS) return;
     let msg: unknown;
     try {
       msg = JSON.parse(data);
@@ -204,35 +243,35 @@ export class DropBoxTransport {
     // made oversized publishes vanish while the UI claimed "Connected".
     if (msg[0] === 'OK' && typeof msg[1] === 'string' && this.mine.has(msg[1])) {
       const id = msg[1];
-      const st = this.ackState.get(id) ?? { ok: false, rejects: 0, sent: 1 };
+      const st = this.ackState.get(id) ?? { ok: false, rejects: new Set(), sent: 1 };
+      this.ackState.set(id, st);
       if (msg[2] === true) {
-        if (!st.ok) this.onPublishResult?.(true, '');
+        const first = !st.ok;
         st.ok = true;
-      } else {
-        st.rejects += 1;
-        if (!st.ok && st.rejects >= Math.max(1, st.sent)) {
-          const reason = String(msg[3] ?? '');
-          console.warn(`shared-sync: all relays rejected publish: ${reason}`);
-          this.onPublishResult?.(false, reason);
+        if (first) this.onPublishResult?.(true, '');
+      } else if (!st.rejects.has(ws)) {
+        // One answer per relay counts, so repeating a refusal changes nothing.
+        st.rejects.add(ws);
+        if (!st.ok && st.rejects.size === st.sent) {
+          console.warn('shared-sync: all relays rejected publish');
+          this.onPublishResult?.(false, typeof msg[3] === 'string' ? msg[3] : '');
         }
       }
-      this.ackState.set(id, st);
       return;
     }
     if (msg[0] !== 'EVENT') return;
-    const ev = msg[2] as NostrEvent | undefined;
-    if (!ev || (ev.kind !== LIVE_KIND && ev.kind !== STORED_KIND)) return;
+    const ev = readEvent(msg[2]);
+    if (!ev) return;
     // Our own stored slot comes back on every cold start (the relay replays
     // it, and a fresh run has forgotten the event id). It is ours by author,
     // so it is never "something the partner said".
     if (ev.pubkey === this.pub) return;
     if (this.seen.has(ev.id) || this.mine.has(ev.id)) return;
-    const tagged = ev.tags?.some((t) => t[0] === 't' && t[1] === this.channel);
+    const tagged = ev.tags.some((t) => t[0] === 't' && t[1] === this.channel);
     if (!tagged) return;
     this.seen.add(ev.id);
     if (this.seen.size > 500) this.seen = new Set();
-    const at = typeof ev.created_at === 'number' ? ev.created_at * 1000 : Date.now();
-    this.onMessage(ev.content, at);
+    this.onMessage(ev.content, Math.min(ev.created_at * 1000, Date.now()));
   }
 
   /** Live-only: forwarded to peers listening right now, kept nowhere. For
@@ -286,7 +325,7 @@ export class DropBoxTransport {
         }
       }
     }
-    this.ackState.set(id, { ok: false, rejects: 0, sent: Math.max(1, sent) });
+    this.ackState.set(id, { ok: false, rejects: new Set(), sent: Math.max(1, sent) });
   }
 
   close(): void {

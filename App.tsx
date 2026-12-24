@@ -12,7 +12,7 @@
  */
 
 import React, { useEffect } from 'react';
-import { useColorScheme, AppState } from 'react-native';
+import { Alert, useColorScheme, AppState } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import { createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -144,12 +144,14 @@ export default function App() {
     hydrateKits();
   }, [hydrate, hydrateAccount, hydrateKits]);
 
-  // Sync engine: start once the local store is ready, stop on teardown.
+  // Sync engine: start once lists AND kits have been read, since it sends and
+  // merges both. Stop on teardown.
+  const canSync = hydrated && kitsHydrated;
   useEffect(() => {
-    if (!hydrated) return;
+    if (!canSync) return;
     startSyncEngine();
     return () => stopSyncEngine();
-  }, [hydrated]);
+  }, [canSync]);
 
   // Siri (iOS only; no-op elsewhere): once the store is ready, pull in any
   // items dictated to Siri while we were closed, and keep Siri's view of the
@@ -197,6 +199,8 @@ export default function App() {
       navigationRef.navigate('ListDetail', { listId });
       return true;
     },
+    onBadLink: () =>
+      Alert.alert(t('share.badLinkTitle'), t('share.badLinkBody'), [{ text: t('common.close') }]),
   });
 
   return (

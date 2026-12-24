@@ -10,7 +10,8 @@ break.
 A local-first React Native (Expo) app. Every list lives in a SQLite database on
 the phone. Two phones can pair once and then shop off one list that stays in sync:
 no account, no server we run. Sync is peer-to-peer over public relays, with the
-payload end-to-end encrypted, so the relays only ever carry ciphertext.
+payload end-to-end encrypted, so the relays can't read lists or kits. What they
+can see is listed under [What relays can see](#what-relays-can-see).
 
 Stack: React Native + Expo, TypeScript, React Navigation, Zustand for state,
 `expo-sqlite` for storage, `@noble/*` + `tweetnacl` for the sync crypto.
@@ -82,11 +83,12 @@ layers, bottom to top:
    defect grocery-list-20261018-1). The signing key is derived from the list
    secret plus this device's local list id: stable per device so its deposit is
    replaced rather than piled up, different per device so nobody overwrites a
-   partner's slot, and it identifies nothing. Studio cost: zero.
+   partner's slot. It carries no name or account, but it is a stable label for
+   one phone on one list. Studio cost: zero.
 2. **Encryption: `sync/crypto.ts`.** Everything leaving the device is sealed
    with NaCl secretbox under a key derived from the list's shared secret. Relays
-   see only ciphertext under a random-looking channel id derived from a
-   *different* slice of the same hash. The channel reveals nothing about the key.
+   get ciphertext under a random-looking channel id derived from a *different*
+   slice of the same hash. The channel id doesn't give away the key.
 3. **Merge: `sync/merge.ts`, `sync/mergeKits.ts`, `sync/mergeRecordSet.ts`.** A
    conflict-free, state-based merge (an LWW-element-set with tombstones). Each
    record wins by timestamp; a delete out-clocks the edit before it. Because the
@@ -96,9 +98,38 @@ layers, bottom to top:
 Tying them together, **`sync/index.ts`** (the engine) keeps one transport per
 shared list, publishes the (encrypted) whole list when it changes locally, and
 merges whatever arrives. Kits ride the same channels as a separate control
-message. On (re)connect it sends a `hello`; any peer that hears one
-re-publishes its full state, which is how a just-opened or just-joined device
-converges within seconds instead of waiting for the other side to make an edit.
+message, and they aren't tied to a list: the whole kit collection goes out on
+every open channel. See [Kits and who gets them](#kits-and-who-gets-them).
+
+On (re)connect the engine sends a `hello`; any peer that hears one re-publishes
+its full state, which is how a just-opened or just-joined device converges within
+seconds instead of waiting for the other side to make an edit.
+
+### Kits and who gets them
+
+There is one kit collection per phone. Everyone this phone shares any list with
+gets all of it:
+
+- Sharing or joining any list sends every kit to that list's channel, whether or
+  not the kit was ever used with that list.
+- Kits that arrive are merged into the same collection, and that change publishes
+  the collection again on every channel. So a kit received from one group is
+  passed on to every other group this phone shares a list with.
+- Merging is by kit id, so an edit or a delete by anyone who has the kit reaches
+  the others too.
+- With no shared list there is no channel, and kits stay on the phone. Deleting a
+  shared list closes its channel on that phone. Kits already received stay.
+
+Kits have worked this way since they were added in 1.0.4. Older versions ignore
+the kit message.
+
+### What relays can see
+
+A relay can't open a message, but it does see the phone's internet address, when
+it connects, the time and size of each message, the channel id, which slot was
+written (list or kits), and the signing key, which is stable per phone per list.
+Since 1.0.11 it also keeps the latest sealed copy of each slot. How long it keeps
+that copy is up to the relay.
 
 ### The clock (why merges don't go haywire)
 
@@ -121,8 +152,8 @@ merge-participating field with `clock.now()`, never `Date.now()`.
 - **Sharing is permanent.** A list's secret is minted once and never rotates:
   "pair once, synced forever."
 - **Stamp with the logical clock, not the wall clock.** (See above.)
-- **The list contains only what the user typed.** Autocomplete draws only from
-  the user's own history; there is no AI auto-add and no suggested rows.
+- **Nothing is added on its own.** Items come from the people on the list, their
+  kits, Siri or an imported file.
 
 ## Gotchas
 
@@ -130,13 +161,37 @@ merge-participating field with `clock.now()`, never `Date.now()`.
   the cross-cutting `app_settings` / `sync_meta` / `tombstones` tables that the
   shared `storage/kv.ts` also owns. They point at the same file; consolidating
   onto one connection is a known cleanup.
-- **The sync merge is the trust core: it has the tests; the engine wiring in
-  `sync/index.ts` does not (yet).** If you touch reconnect/backfill/publish
+- **The sync merge is the trust core. The sync merge and the engine wiring both
+  have tests.** If you touch reconnect/backfill/publish
   timing, verify on two real devices, not just with the unit tests.
 - **Shell-synced files** (`src/shell/`, most of `src/i18n/` and `src/feedback/`,
   the generic `src/components/*` chrome, `storage/kv.ts`, `lib/backup.ts`) are
   overwrite-synced from a shared template. Edit them upstream, not here, or a
   re-sync will clobber your change.
+
+## Other network traffic
+
+Sync is not the only thing that goes online:
+
+- **QR scanning on Android.** `expo-camera` uses Google's ML Kit. The image is
+  processed on the phone, and ML Kit sends Google usage and diagnostic data.
+- **Tips and ratings** go through the App Store or Google Play.
+
+There is no update check. `updates.enabled` is `false` in `app.json`, so the
+`expo-updates` package is still built in but starts in its disabled mode and runs
+the bundle shipped with the app. A change to the JavaScript ships as a store
+release. Versions 1.0.15 and earlier contact Expo at every start.
+
+[PRIVACY.md](PRIVACY.md) says the same in plain words. If you change what the app
+sends, change that page in the same commit.
+
+## Exported files
+
+`lib/transfer.ts` writes lists and kits to one unencrypted JSON file, field by
+field, with no share secrets. In 1.0.15 and earlier the file includes each shared
+list's secret, so whoever has it can join those lists, and it leaves out kits. A
+secret never rotates, so a file from those versions keeps working as a key after
+the app is updated. Import ignores the secret.
 
 ## Siri (iOS)
 
