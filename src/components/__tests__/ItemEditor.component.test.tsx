@@ -12,7 +12,7 @@
 
 import React from 'react';
 import { render, screen, userEvent } from '@testing-library/react-native';
-import { View, Text, Pressable } from 'react-native';
+import { View, Text, Pressable, Dimensions, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 const METRICS = {
@@ -104,6 +104,25 @@ async function openEditor(user: ReturnType<typeof userEvent.setup>) {
 
 describe('useItemEditor', () => {
   beforeEach(() => seed());
+
+  describe('at the largest text size', () => {
+    const window = Dimensions.get('window');
+    afterEach(() => Dimensions.set({ window }));
+
+    it('lets the title wrap and keeps the Done button in its row', async () => {
+      Dimensions.set({ window: { ...window, width: 390, height: 844, fontScale: 3.6 } });
+      const user = userEvent.setup({ delay: 0 });
+      await render(wrap(<Harness />));
+      await openEditor(user);
+
+      expect(
+        StyleSheet.flatten(screen.getByRole('header', { name: 'Edit item' }).props.style)
+      ).toMatchObject({ flex: 1 });
+      expect(
+        StyleSheet.flatten(screen.getByRole('button', { name: 'Done' }).props.style)
+      ).toMatchObject({ flexShrink: 0 });
+    });
+  });
 
   it('recategorizes the item to another aisle when a chip is pressed', async () => {
     const user = userEvent.setup({ delay: 0 });

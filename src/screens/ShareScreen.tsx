@@ -167,8 +167,15 @@ function makeStyles(c: Colors) {
       paddingHorizontal: space.s5,
       paddingVertical: space.s4,
     },
-    title: { ...ty.md, fontFamily: fontFamily.sansSemibold, color: c.fg },
+    title: {
+      ...ty.md,
+      fontFamily: fontFamily.sansSemibold,
+      color: c.fg,
+      flex: 1,
+      marginRight: space.s3,
+    },
     iconBtn: {
+      flexShrink: 0,
       width: target.min,
       height: target.min,
       alignItems: 'center',

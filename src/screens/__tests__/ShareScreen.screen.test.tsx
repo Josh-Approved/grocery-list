@@ -11,7 +11,7 @@
 import React from 'react';
 import { render, screen, userEvent, act } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { Share } from 'react-native';
+import { Dimensions, Share, StyleSheet } from 'react-native';
 
 const METRICS = {
   frame: { x: 0, y: 0, width: 390, height: 844 },
@@ -118,6 +118,22 @@ describe('ShareScreen', () => {
     cameraState.requestResult = { granted: true };
     cameraState.onBarcodeScanned = null;
     jest.restoreAllMocks();
+  });
+
+  describe('at the largest text size', () => {
+    const window = Dimensions.get('window');
+    afterEach(() => Dimensions.set({ window }));
+
+    it('lets the title wrap and keeps the Close button in its row', async () => {
+      Dimensions.set({ window: { ...window, width: 390, height: 844, fontScale: 3.6 } });
+      const list = seedList();
+      await renderScreen(list.id);
+
+      expect(StyleSheet.flatten(screen.getByRole('header').props.style)).toMatchObject({ flex: 1 });
+      expect(
+        StyleSheet.flatten(screen.getByRole('button', { name: 'Close' }).props.style)
+      ).toMatchObject({ flexShrink: 0 });
+    });
   });
 
   it('closes (goes back) when the X is pressed', async () => {

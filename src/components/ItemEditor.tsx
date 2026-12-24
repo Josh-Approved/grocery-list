@@ -423,8 +423,11 @@ function makeStyles(c: Colors) {
       ...ty.md,
       fontFamily: fontFamily.sansSemibold,
       color: c.fg,
+      flex: 1,
+      marginRight: space.s3,
     },
     doneBtn: {
+      flexShrink: 0,
       minHeight: target.min,
       justifyContent: 'center',
       paddingLeft: space.s4,
