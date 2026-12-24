@@ -16,9 +16,8 @@
 
 import * as SQLite from 'expo-sqlite';
 import { getDb as getSharedDb } from '../storage/kv';
-import type { Category } from '../data/categories';
-import type { GroceryItem, GroceryList, ShareIdentity } from '../data/list';
-import type { Kit, KitItem } from '../data/kit';
+import type { GroceryList } from '../data/list';
+import type { Kit } from '../data/kit';
 
 let _dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
@@ -169,7 +168,19 @@ interface ListRow {
  *  placeholder overwrite the creator's real name, the very bug this fixes. */
 const LEGACY_JOIN_PLACEHOLDER = 'Shared list';
 
-function rowToList(row: ListRow): GroceryList {
+/** A saved JSON column, or null if it can't be read. The store decides what to
+ *  do with a row like that. */
+function readJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/** The row as a record, exactly as saved. It is NOT checked here: the store
+ *  does that, with the same rules it uses for synced data (sync/validate.ts). */
+function rowToList(row: ListRow): { [K in keyof GroceryList]: unknown } {
   // Pre-migration rows have no name clock. A real list's name was set at
   // creation (→ createdAt); an un-renamed joined placeholder never had a
   // user-chosen name (→ 0, so any real name beats it).
@@ -182,20 +193,20 @@ function rowToList(row: ListRow): GroceryList {
     id: row.id,
     name: row.name,
     nameUpdatedAt,
-    items: JSON.parse(row.items) as GroceryItem[],
-    categoryOrder: JSON.parse(row.categoryOrder) as Category[],
-    shareIdentity: row.shareIdentity
-      ? (JSON.parse(row.shareIdentity) as ShareIdentity)
-      : undefined,
+    items: readJson(row.items),
+    categoryOrder: readJson(row.categoryOrder),
+    shareIdentity: row.shareIdentity ? readJson(row.shareIdentity) : undefined,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
 }
 
-export async function loadAllLists(): Promise<GroceryList[]> {
+/** Every saved list, unchecked (see rowToList), latest first. A list that was
+ *  joined and hasn't arrived yet is dated 0, so it goes by when it was joined. */
+export async function loadAllLists(): Promise<unknown[]> {
   const db = await getDb();
   const rows = await db.getAllAsync<ListRow>(
-    'SELECT * FROM lists ORDER BY updatedAt DESC'
+    'SELECT * FROM lists ORDER BY MAX(updatedAt, createdAt) DESC'
   );
   return rows.map(rowToList);
 }
@@ -240,19 +251,20 @@ interface KitRow {
   deletedAt: number | null;
 }
 
-function rowToKit(row: KitRow): Kit {
+function rowToKit(row: KitRow): { [K in keyof Kit]: unknown } {
   return {
     id: row.id,
     name: row.name,
     nameUpdatedAt: row.nameUpdatedAt ?? row.createdAt,
-    items: JSON.parse(row.items) as KitItem[],
+    items: readJson(row.items),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     deletedAt: row.deletedAt ?? undefined,
   };
 }
 
-export async function loadAllKits(): Promise<Kit[]> {
+/** Every saved kit, unchecked (see rowToList). */
+export async function loadAllKits(): Promise<unknown[]> {
   const db = await getDb();
   const rows = await db.getAllAsync<KitRow>(
     'SELECT * FROM kits ORDER BY updatedAt DESC'

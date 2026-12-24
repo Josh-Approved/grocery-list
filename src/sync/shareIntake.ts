@@ -22,20 +22,26 @@
  *
  * App glue is two callbacks: `join(secret) → id` (the store's idempotent
  * joinShared) and `open(id) → boolean` (navigate; false while navigation is
- * not ready yet). Overwrite-synced from the factory `shared-sync` module.
+ * not ready yet). A third, `onBadLink`, is optional: an invite that can't work
+ * joins nothing, and this is where the app says so. Overwrite-synced from the
+ * factory `shared-sync` module.
  */
 
 import { useEffect, useRef, useState } from 'react';
 import { Linking } from 'react-native';
-import { parseShareLink } from './share';
+import { isShareLink, parseShareLink } from './share';
 
 export interface ShareIntakeOptions {
   /** True once every store the join touches has hydrated from disk. */
   ready: boolean;
-  /** Join the shared record (idempotent) and return its local id. */
-  join: (secret: string) => string;
+  /** Join the shared record (idempotent) and return its local id, or null if
+   *  the store can't use this secret. */
+  join: (secret: string) => string | null;
   /** Open that record. Return false while navigation isn't ready yet. */
   open: (id: string) => boolean;
+  /** An invite arrived but can't be used (cut short, mistyped). Called once
+   *  the app is ready, so it can tell the person. */
+  onBadLink?: () => void;
 }
 
 /** How often to retry opening while navigation is still mounting. */
@@ -47,23 +53,25 @@ export const OPEN_GIVE_UP_MS = 15_000;
  *  event on some Android versions). Treat a repeat inside this window as one. */
 export const DUPLICATE_WINDOW_MS = 3_000;
 
-export function useShareLinkIntake({ ready, join, open }: ShareIntakeOptions): void {
-  const pending = useRef<string[]>([]);
+export function useShareLinkIntake({ ready, join, open, onBadLink }: ShareIntakeOptions): void {
+  /** Secrets waiting to be joined; null stands for an invite with no usable one. */
+  const pending = useRef<(string | null)[]>([]);
   const [arrivals, setArrivals] = useState(0);
   const joinRef = useRef(join);
   const openRef = useRef(open);
+  const badLinkRef = useRef(onBadLink);
   joinRef.current = join;
   openRef.current = open;
-  const lastHandled = useRef<{ secret: string; at: number } | null>(null);
+  badLinkRef.current = onBadLink;
+  const lastHandled = useRef<{ secret: string | null; at: number } | null>(null);
   const timers = useRef(new Set<ReturnType<typeof setInterval>>());
 
   // Phase 1: catch every link from mount on, before anything is ready.
   useEffect(() => {
     let alive = true;
     const receive = (url: string | null | undefined) => {
-      const secret = url ? parseShareLink(url) : null;
-      if (!secret || !alive) return;
-      pending.current.push(secret);
+      if (!alive || !url || !isShareLink(url)) return;
+      pending.current.push(parseShareLink(url));
       setArrivals((n) => n + 1);
     };
     Linking.getInitialURL()
@@ -87,7 +95,11 @@ export function useShareLinkIntake({ ready, join, open }: ShareIntakeOptions): v
         continue;
       }
       lastHandled.current = { secret, at: now };
-      const id = joinRef.current(secret);
+      const id = secret && joinRef.current(secret);
+      if (!id) {
+        badLinkRef.current?.();
+        continue;
+      }
       if (openRef.current(id)) continue;
       const started = Date.now();
       const timer = setInterval(() => {

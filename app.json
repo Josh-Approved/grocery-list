@@ -74,6 +74,7 @@
       "./plugins/withSiriIntents",
       "expo-mail-composer",
       "./plugins/withAndroidLocaleConfig",
+      "./plugins/withFreshLaunchLink",
       "expo-sharing",
       [
         "expo-splash-screen",
@@ -94,6 +95,7 @@
       "policy": "appVersion"
     },
     "updates": {
+      "enabled": false,
       "url": "https://u.expo.dev/8950346f-e35b-434a-92a5-a808461f2a2b"
     }
   }

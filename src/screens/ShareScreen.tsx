@@ -11,6 +11,7 @@ import {
   View,
   Text,
   Pressable,
+  ScrollView,
   Share,
   StyleSheet,
 } from 'react-native';
@@ -47,6 +48,7 @@ export default function ShareScreen({ route, navigation }: Props) {
   const joinShared = useListsStore((st) => st.joinShared);
 
   const [scanning, setScanning] = useState(false);
+  const [badCode, setBadCode] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
 
   const secret = list ? shareList(listId) : null;
@@ -59,9 +61,13 @@ export default function ShareScreen({ route, navigation }: Props) {
   const onScanned = useCallback(
     ({ data }: { data: string }) => {
       const sec = parseShareLink(data);
-      if (!sec) return;
+      const id = sec && joinShared(sec);
+      if (!id) {
+        // Say so and keep looking: the right code may be the next one it sees.
+        setBadCode(true);
+        return;
+      }
       setScanning(false);
-      const id = joinShared(sec);
       navigation.replace('ListDetail', { listId: id });
     },
     [joinShared, navigation]
@@ -72,13 +78,14 @@ export default function ShareScreen({ route, navigation }: Props) {
       const res = await requestPermission();
       if (!res.granted) return;
     }
+    setBadCode(false);
     setScanning(true);
   }, [permission, requestPermission]);
 
   return (
     <SafeAreaView style={s.safe} edges={['top', 'left', 'right', 'bottom']}>
       <View style={s.header}>
-        <Text style={s.title}>
+        <Text style={s.title} accessibilityRole="header">
           {scanning ? t('share.scanCode') : t('share.shareThis')}
         </Text>
         <Pressable
@@ -102,15 +109,20 @@ export default function ShareScreen({ route, navigation }: Props) {
             barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
             onBarcodeScanned={onScanned}
           />
-          <Text style={s.hint}>{t('share.scanHint')}</Text>
+          <Text style={s.hint} accessibilityLiveRegion="polite">
+            {badCode ? t('share.badCode') : t('share.scanHint')}
+          </Text>
         </View>
       ) : (
-        <View style={s.body}>
-          <Text style={s.lead}>
-            {t('share.leadBefore')}{' '}
-            <Text style={s.leadStrong}>{list?.name ?? t('share.thisList')}</Text>
-            {t('share.leadAfter')}
-          </Text>
+        <ScrollView contentContainerStyle={s.body}>
+          <View style={s.words}>
+            <Text style={s.lead}>
+              {t('share.leadBefore')}{' '}
+              <Text style={s.leadStrong}>{list?.name ?? t('share.thisList')}</Text>
+              {t('share.leadAfter')}
+            </Text>
+            <Text style={s.kitsNote}>{t('share.kitsNote')}</Text>
+          </View>
           {link ? (
             <View style={s.qrCard}>
               <QRCode value={link} size={216} backgroundColor="#FFFFFF" />
@@ -137,7 +149,7 @@ export default function ShareScreen({ route, navigation }: Props) {
             <ScanLine size={18} color={c.fg} strokeWidth={1.5} />
             <Text style={s.ghostText}>{t('share.scanInstead')}</Text>
           </Pressable>
-        </View>
+        </ScrollView>
       )}
     </SafeAreaView>
   );
@@ -162,13 +174,26 @@ function makeStyles(c: Colors) {
       alignItems: 'center',
       justifyContent: 'center',
     },
-    body: { ...boundedContent, flex: 1, alignItems: 'center', paddingHorizontal: space.s7, gap: space.s6 },
+    body: {
+      ...boundedContent,
+      flexGrow: 1,
+      alignItems: 'center',
+      paddingHorizontal: space.s7,
+      paddingBottom: space.s6,
+      gap: space.s6,
+    },
+    words: { marginTop: space.s4, gap: space.s3 },
     lead: {
       ...ty.base,
       fontFamily: fontFamily.sans,
       color: c.fgMuted,
       textAlign: 'center',
-      marginTop: space.s4,
+    },
+    kitsNote: {
+      ...ty.sm,
+      fontFamily: fontFamily.sans,
+      color: c.fgMuted,
+      textAlign: 'center',
     },
     leadStrong: { fontFamily: fontFamily.sansSemibold, color: c.fg },
     qrCard: {
@@ -215,6 +240,7 @@ function makeStyles(c: Colors) {
       fontFamily: fontFamily.sans,
       color: c.fgMuted,
       textAlign: 'center',
+      paddingHorizontal: space.s7,
     },
   });
 }

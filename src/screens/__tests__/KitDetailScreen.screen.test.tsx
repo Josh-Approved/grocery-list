@@ -50,6 +50,7 @@ jest.mock('../../store/db', () => ({
 }));
 
 import KitDetailScreen from '../KitDetailScreen';
+import { t } from '../../i18n';
 import { useKitsStore } from '../../store/kits';
 import { makeKit, makeKitItem } from '../../data/kit';
 
@@ -130,22 +131,25 @@ describe('KitDetailScreen', () => {
     );
   });
 
-  it('opens the kit options menu and deletes the kit', async () => {
+  it('asks before deleting the kit, then deletes it and leaves', async () => {
     const kit = seedKit();
     const user = userEvent.setup();
     const { navigation } = await renderScreen(kit.id);
+    const deletedAt = () =>
+      useKitsStore.getState().kits.find((k) => k.id === kit.id)?.deletedAt;
 
     await user.press(screen.getByRole('button', { name: 'Kit options' }));
     await user.press(await screen.findByRole('button', { name: 'Delete kit' }));
+    expect(await screen.findByText(t('kits.deleteKitConfirm'))).toBeOnTheScreen();
+    expect(deletedAt()).toBeUndefined();
+    expect(navigation.goBack).not.toHaveBeenCalled();
+
+    await user.press(screen.getByRole('button', { name: 'Delete' }));
 
     // Kits soft-delete (a tombstone converges across devices); the observable
     // outcome is the kit tombstoned and the screen leaving. Menu actions are
     // deferred past the sheet dismissal (~260ms).
-    await waitFor(() =>
-      expect(
-        useKitsStore.getState().kits.find((k) => k.id === kit.id)?.deletedAt
-      ).toBeGreaterThan(0)
-    );
+    await waitFor(() => expect(deletedAt()).toBeGreaterThan(0));
     expect(navigation.goBack).toHaveBeenCalled();
   });
 

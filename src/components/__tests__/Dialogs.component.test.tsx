@@ -25,7 +25,7 @@
 
 import React from 'react';
 import { fireEvent, render, screen, userEvent, waitFor } from '@testing-library/react-native';
-import { View, Text, Pressable } from 'react-native';
+import { StyleSheet, View, Text, Pressable } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 const METRICS = {
@@ -111,6 +111,24 @@ describe('useActionMenu', () => {
     await waitFor(() =>
       expect(screen.queryByRole('header', { name: 'List options' })).toBeNull()
     );
+  });
+
+  it.each([
+    ['a three-button bar', 48],
+    ['no bar at all', 0],
+  ])('keeps Cancel clear of the bottom of the screen with %s', async (_name, bottom) => {
+    const user = userEvent.setup({ delay: 0 });
+    await render(
+      <SafeAreaProvider initialMetrics={{ ...METRICS, insets: { ...METRICS.insets, bottom } }}>
+        <MenuHarness options={[{ label: 'Rename', onPress: jest.fn() }]} />
+      </SafeAreaProvider>
+    );
+    await user.press(screen.getByRole('button', { name: 'trigger' }));
+
+    const sheet = screen.getByRole('button', { name: 'Cancel' }).parent;
+    const { paddingBottom } = StyleSheet.flatten(sheet?.props.style);
+    expect(paddingBottom).toBeGreaterThanOrEqual(bottom + 12);
+    expect(paddingBottom).toBeGreaterThanOrEqual(32);
   });
 
   it('closes without firing an option when Cancel is pressed', async () => {

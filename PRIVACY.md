@@ -1,30 +1,67 @@
 # Privacy
 
-Grocery List keeps your data on your device.
+Your lists and kits are stored on your phone. There are no accounts and no sign-in, and we don't track what you do. On Android, Google's scanner tells Google how it's working when you scan a share code.
 
-Your lists and items are stored in a local database on the phone itself. Unless you share a list, that's the only copy this app creates. There are no accounts, no sign-in, and no analytics, and the app doesn't track what you do.
+Some things do leave your phone. Sharing a list sends that list to the people you share it with. It sends them all of your kits too, and kits keep getting passed on from there. A few other companies are involved in running the app. This page covers both.
 
 ## Sharing a list
 
-When you share a list with someone, the two phones keep each other up to date by passing small encrypted messages back and forth. A few things are true about this, by design:
+When you share a list with someone, the two phones keep each other up to date by passing small encrypted messages back and forth.
 
 - **No account, ever.** Sharing is a link or a QR code. Nobody signs up for anything.
-- **We don't run a server.** The messages travel through free, public infrastructure that we don't own, operate, or pay for.
-- **Nobody in the middle can read it.** Each message is locked (end-to-end encrypted) so that only the phones on your shared list can open it. The infrastructure it passes through only ever sees scrambled text and a random label, never your list, and never anything about you.
-- **The list lives on the phones. A scrambled copy waits in between.** Your list is always held on each device. So a change can reach a phone that was closed when you made it, that infrastructure also keeps the latest scrambled message from each phone. It stays there, unreadable, until a newer one replaces it or the infrastructure clears it out. We don't control how long that takes.
+- **Sharing starts when you open a list's share screen,** before you send the link, and even if you only open it to scan someone's code. A locked copy of the list and of all your kits goes to the relays then.
+- **Anyone with the link can join.** Whoever has the link or QR code can see that list and change it, and the link doesn't expire. Send it only to people you want on the list. The app you send it with may be able to see the link too. From version 1.0.13, the link uses a joshapproved.com address, so it opens a page on our site if the app isn't installed. The part that unlocks the list comes after the # and is never sent to us.
+- **Your kits go too, all of them.** Sharing or joining a list shares your whole kit collection, as described under "Your kits" below.
+- **We don't run a server.** The messages travel through free, public servers called relays. We don't own, operate, or pay for them.
+- **The relays can't read your lists or kits.** Each message is locked (end-to-end encrypted) so that only phones with the list's link can open it. The relays can see your phone's internet address, when it connects, when a message is sent and how big it is, and random labels that stay the same for your phone and that list.
+- **A scrambled copy waits in between.** Your lists and kits are always held on the phones. So a change can reach a phone that was closed when you made it, the relays also keep the latest scrambled copy of the list, and of the kits, from each phone. Those copies stay there, unreadable, until newer ones replace them or the relay clears them out. We don't control how long that takes.
 
-## Where your data can go
+## Your kits
 
-- **On this device.** Everything lives in app storage on your phone.
+The app doesn't send your kits anywhere until you open a list's share screen or join a list. After that:
+
+- **Everyone on the list gets all of your kits,** not only the ones you use with that list. You get all of theirs.
+- **Kits get passed on.** The kits you receive also go to everyone else you share a list with. So a kit can reach people its owner never shared anything with.
+- **Edits and deletes happen for everyone.** If anyone who has a kit changes it, it changes for the others too. If anyone deletes it, it's deleted for the others too.
+- **Kits you add from an exported file are shared the same way.**
+- **Deleting a shared list stops kit changes from passing through it on your phone.** Everyone keeps the kits they already have.
+
+Kits have worked this way since they were added in version 1.0.4. Older versions of the app don't have kits and ignore them.
+
+## Files you export
+
+If you export your lists and kits, the app hands a single file to the system share sheet and you choose where it goes. The file isn't encrypted, so anyone who has it can read what's in it. Version 1.0.15 and earlier export your lists, without kits. Later versions export your lists and kits, and leave out share links and list keys.
+
+**Files exported from version 1.0.15 or earlier hold the key to every shared list in them.** Anyone who has such a file can open those lists, change them, and get your kits. Updating the app doesn't change files you've already made, and the keys in them keep working.
+
+If you aren't sure where an old file went:
+
+1. Ask everyone on the list to keep any file they export private, and to update once a version after 1.0.15 is out. Until they update, every new file they export holds the keys again.
+2. For every shared list that was in the file, have one person choose Duplicate, then share the copy with the people who should have it. The copy has "(copy)" after its name, and nothing is crossed off. A list counts as shared if anyone ever opened its share screen.
+3. Everyone deletes the old list, on every phone that has it. Don't open its old link again: that brings the old list back and shares your kits with anyone using the old file.
+
+Once that's done for every shared list in the file, whoever has it gets nothing you add from then on. Until then, your kits can still reach them. It can't take back what they already have. The file still shows what was in it, and the relays may still hold a locked copy of the old list and your kits, as last sent, which the old key opens until the relay clears it out. If you no longer need an old file, delete it.
+
+## Where else your data can go
+
 - **In your own iCloud or Android backup, if you have it on.** Like any app, this app's data is included in the device backup your platform makes for you. That backup is yours. It runs on your account, which you control. We don't operate it and can't see it.
-- **To someone you share a list with.** Only lists you explicitly share, and only with the person you send the link or QR code to.
+- **Through Siri, if you add items by voice (iOS only).** When you ask Siri to add something, Apple handles the listening and the speech-to-text, the same as any other Siri request, so what you say goes to Apple under Apple's privacy policy rather than ours. Siri hands the app the finished text, and the item is stored on your phone like a typed one. So Siri can offer your lists by name, their names are shared with iOS on your phone, even if you never use the voice feature. We never see or receive any of it. There is no equivalent on Android.
 - **A label on the links in More from Josh Approved.** Those links pass through joshapproved.com on the way to the App Store or Google Play, and they carry the name of this app so the stores can count, in total, how many installs our apps send each other. The label names this app, never you, and the app records nothing about the tap.
-- **In a file you export yourself.** If you export a list, the app hands a single file to the system share sheet and you choose where it goes. Nothing leaves until you pick a destination.
-- **Through Siri, if you add items by voice (iOS only).** When you ask Siri to add something, Apple handles the listening and the speech-to-text, the same as any other Siri request, so what you say goes to Apple under Apple's privacy policy rather than ours. Siri hands us back the finished text, and the item is stored on your phone like a typed one. So the app can offer your lists by name, their names are shared with iOS on your device. We never see or receive any of it. If you don't use the voice feature, none of this applies, and there is no equivalent on Android.
 
-## What's collected
+## Other companies involved
 
-Nothing. We collect nothing, we hold nothing, and there is no telemetry of any kind. The one third party in the picture is Apple, and only if you choose to add items with Siri, as described above. Nothing is ever sold or shared with anyone else.
+- **Expo, in version 1.0.15 and earlier.** Expo makes the update tool built into those versions. Each time they start, they ask Expo's servers whether there's an update. Expo receives your internet address, the app version, whether you're on iPhone or Android, and a random ID created for your copy of the app. If the app failed to start last time, Expo also gets part of the error message. Your lists and kits aren't part of this check. Expo says it doesn't use this for advertising or combine it with data from other apps. Later versions have the update tool turned off and don't contact Expo.
+- **Google, when you scan a share code on Android.** The app uses Google's barcode reader. The picture stays on your phone. The reader tells Google how it's working: your phone model and system version, the app's name and version, a random ID, details such as the picture size, and its speed and errors. Like any connection, it also shows Google your internet address. There's no setting to turn that off. On iPhone, Apple's scanner does this job on the phone.
+- **Apple or Google, for tips and ratings.** The app contacts their store when you open Support, to show the tip amounts, and when it asks if you'd like to rate it. They handle any payment or review. We never see your card details.
+- **The public relays, if you share or join a list.** What they can see is described above.
+
+## What we hold
+
+We don't have your lists or your kits, and we can't read them. What we do have is the feedback people email us, and what Apple and Google show every developer (and Expo, for version 1.0.15 and earlier): totals, such as how many people installed an app, plus crash reports, tips and reviews.
+
+A feedback email comes from your own mail app, so we get your address and whatever you wrote. It includes your app version, phone model, system version, language, and the time. If you're reporting a bug, it also includes a short technical log unless you turn that off. The app leaves what's in your lists out of that log, and you can read it before you send it.
+
+We don't sell any of this, and there are no ads.
 
 ## Questions
 

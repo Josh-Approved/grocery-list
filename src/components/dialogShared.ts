@@ -8,6 +8,7 @@
 
 import { useEffect, useState } from 'react';
 import { StyleSheet, AccessibilityInfo } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fontFamily, space, radius, target, type as ty, hairline, type Colors } from '../theme';
 
 export interface ActionOption {
@@ -68,6 +69,13 @@ export function useReducedMotion(): boolean {
     };
   }, []);
   return reduced;
+}
+
+/** Bottom padding for a sheet that sits on the screen's edge. Android's
+ *  three-button bar is taller than the sheet's usual padding and covered the
+ *  last row, so the bar's own height counts too. */
+export function useSheetBottom(): number {
+  return Math.max(space.s7, useSafeAreaInsets().bottom + space.s4);
 }
 
 export function makeDialogStyles(c: Colors) {

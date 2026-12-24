@@ -12,6 +12,7 @@ import {
   Text,
   Pressable,
   StyleSheet,
+  useWindowDimensions,
 } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { GestureDetector } from 'react-native-gesture-handler';
@@ -43,6 +44,7 @@ type Props = ListsTabProps;
 
 export default function ListsHomeScreen({ navigation }: Props) {
   const { c } = useTheme();
+  const { fontScale } = useWindowDimensions();
   const s = makeStyles(c);
   const lists = useListsStore((st) => st.lists);
   const createList = useListsStore((st) => st.createList);
@@ -107,8 +109,8 @@ export default function ListsHomeScreen({ navigation }: Props) {
             destructive: true,
             onPress: () =>
               confirm.open({
-                title: t('home.deleteList'),
-                message: t('home.deleteListConfirm'),
+                title: t('detail.deleteList'),
+                message: t('detail.deleteListConfirm'),
                 confirmLabel: t('common.delete'),
                 destructive: true,
                 onConfirm: () => deleteList(list.id),
@@ -175,38 +177,47 @@ export default function ListsHomeScreen({ navigation }: Props) {
     [s, c, navigation, openMenu]
   );
 
+  // At the accessibility text sizes the title and the button don't fit side by
+  // side, and a header that stays put would fill the screen. There the title
+  // takes its own line and the header scrolls away with the list.
+  const bigText = fontScale >= BIG_TEXT;
+  const header = (
+    <View style={[s.header, bigText && s.headerBig, bigText && lists.length > 0 && s.headerInList]}>
+      <View style={[s.headerText, bigText && s.headerTextBig]}>
+        <Text style={s.title}>{t('home.title')}</Text>
+        <Text style={s.subtitle}>{t('home.subtitle')}</Text>
+      </View>
+      <Pressable
+        onPress={newList}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel={t('home.newList')}
+        style={({ pressed }) => [s.newBtn, pressed && s.rowPressed]}
+      >
+        <Plus size={18} color={c.fg} strokeWidth={1.5} />
+        <Text style={s.newBtnText}>{t('home.newList')}</Text>
+      </Pressable>
+      <Pressable
+        onPress={() => navigation.navigate('Settings')}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel={t('settings.title')}
+        style={({ pressed }) => [s.iconBtn, pressed && s.rowPressed]}
+      >
+        <Settings size={20} color={c.fgMuted} strokeWidth={1.5} />
+      </Pressable>
+    </View>
+  );
+
   return (
     <SafeAreaView style={s.safe} edges={['top', 'left', 'right']}>
-      <View style={s.header}>
-        <View style={s.headerText}>
-          <Text style={s.title}>{t('home.title')}</Text>
-          <Text style={s.subtitle}>{t('home.subtitle')}</Text>
-        </View>
-        <Pressable
-          onPress={newList}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel={t('home.newList')}
-          style={({ pressed }) => [s.newBtn, pressed && s.rowPressed]}
-        >
-          <Plus size={18} color={c.fg} strokeWidth={1.5} />
-          <Text style={s.newBtnText}>{t('home.newList')}</Text>
-        </Pressable>
-        <Pressable
-          onPress={() => navigation.navigate('Settings')}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel={t('settings.title')}
-          style={({ pressed }) => [s.iconBtn, pressed && s.rowPressed]}
-        >
-          <Settings size={20} color={c.fgMuted} strokeWidth={1.5} />
-        </Pressable>
-      </View>
+      {!bigText && header}
 
       {/* GestureDetector carries the Android over-pull (inert on iOS); the pan
           recognises simultaneously with the list's own scroll. */}
       <GestureDetector gesture={gesture}>
         <Animated.FlatList
+          testID="home-list"
           style={s.flex}
           data={lists}
           keyExtractor={(l: GroceryList) => l.id}
@@ -220,6 +231,7 @@ export default function ListsHomeScreen({ navigation }: Props) {
           contentContainerStyle={
             lists.length === 0 ? s.emptyWrap : s.listContent
           }
+          ListHeaderComponent={bigText ? header : undefined}
           ItemSeparatorComponent={() => <View style={s.sep} />}
           ListFooterComponentStyle={lists.length === 0 ? undefined : s.footerCell}
           ListEmptyComponent={
@@ -265,6 +277,10 @@ export default function ListsHomeScreen({ navigation }: Props) {
   );
 }
 
+/** Above the largest ordinary iPhone text size (1.35), below the first
+ *  accessibility one (1.8). Android goes up to 2. */
+const BIG_TEXT = 1.5;
+
 function makeStyles(c: Colors) {
   return StyleSheet.create({
     safe: { flex: 1, backgroundColor: c.bg },
@@ -281,6 +297,10 @@ function makeStyles(c: Colors) {
       paddingBottom: space.s5,
     },
     headerText: { flex: 1, paddingRight: space.s5 },
+    headerBig: { flexWrap: 'wrap' },
+    // A list with rows in it already pads its sides.
+    headerInList: { paddingHorizontal: 0 },
+    headerTextBig: { flex: 0, width: '100%', paddingRight: 0 },
     title: {
       ...ty.xl,
       fontFamily: fontFamily.sansSemibold,
@@ -298,9 +318,11 @@ function makeStyles(c: Colors) {
       minHeight: target.min,
       paddingHorizontal: space.s4,
       gap: space.s2,
+      flexShrink: 1,
     },
     newBtnText: {
       ...ty.base,
+      flexShrink: 1,
       fontFamily: fontFamily.sansSemibold,
       color: c.fg,
     },

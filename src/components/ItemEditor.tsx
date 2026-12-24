@@ -32,7 +32,7 @@ import {
   Keyboard,
 } from 'react-native';
 import { Plus, Star, Trash2 } from 'lucide-react-native';
-import { useReducedMotion } from './Dialogs';
+import { useReducedMotion, useSheetBottom } from './Dialogs';
 import { Stepper } from './Stepper';
 import { useListsStore } from '../store/lists';
 import { useAccountStore } from '../store/account';
@@ -65,6 +65,7 @@ export function useItemEditor(): {
   const { c } = useTheme();
   const s = makeStyles(c);
   const reduced = useReducedMotion();
+  const sheetBottom = useSheetBottom();
 
   const [target_, setTarget] = useState<EditTarget | null>(null);
   const [name, setName] = useState('');
@@ -176,7 +177,10 @@ export function useItemEditor(): {
           accessibilityRole="button"
           accessibilityLabel={t('common.close')}
         >
-          <Pressable style={s.sheet} onPress={(e) => e.stopPropagation()}>
+          <Pressable
+            style={[s.sheet, { paddingBottom: sheetBottom }]}
+            onPress={(e) => e.stopPropagation()}
+          >
             {item ? (
               <ScrollView
                 keyboardShouldPersistTaps="handled"

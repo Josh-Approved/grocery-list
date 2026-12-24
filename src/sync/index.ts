@@ -38,16 +38,22 @@
  * clock (see ./clock.ts); `mergeRemoteList` folds the peer's timestamps in
  * before merging.
  *
+ * NOTHING RECEIVED IS TRUSTED. The transport checks the frame, ./validate.ts
+ * checks what was inside it, and `contained` keeps a failure in one message or
+ * one list from touching any other list, or the save that was about to follow.
+ *
  * NOT DEVICE-VERIFIED end-to-end (see transport.ts / crypto.ts headers).
  */
 
 import { useListsStore } from '../store/lists';
 import { useKitsStore } from '../store/kits';
+import { errorKind } from '../store/safety';
 import type { GroceryList } from '../data/list';
-import type { Kit } from '../data/kit';
 import { authorSeed, channelId, seal, open } from './crypto';
 import { logEvent, logWarn } from '../feedback/log';
+import { canSyncWith } from './share';
 import { DropBoxTransport } from './transport';
+import { receivedKits, receivedList } from './validate';
 import {
   markConnected,
   markDelivered,
@@ -133,8 +139,22 @@ function kitsPayload(): string {
   return JSON.stringify({ _sync: 'kits', kits: useKitsStore.getState().kits });
 }
 
+/** The list's key, if it has one that can work. */
 function sharedSecret(l: GroceryList): string | undefined {
-  return l.shareIdentity?.secret;
+  const secret = l.shareIdentity?.secret;
+  return canSyncWith(secret) ? secret : undefined;
+}
+
+/** Do one step of sync work so that a failure stays inside it. Every way in
+ *  from outside (a socket, a timer, the store, a screen) goes through here:
+ *  sync is best-effort and the next publish re-converges, but an error thrown
+ *  back at the store or a timer could stop a save or close the app. */
+function contained(step: string, work: () => void): void {
+  try {
+    work();
+  } catch (err) {
+    logWarn('sync', `${step} failed`, { error: errorKind(err) });
+  }
 }
 
 /** A short handle for a shared list in the diagnostic log. NEVER the secret —
@@ -154,7 +174,7 @@ function ensureChannel(secret: string, deviceSalt: string): Channel {
   if (ch) return ch;
   const transport = makeTransport(
     channelId(secret),
-    (ct, at) => receive(secret, ct, at),
+    (ct, at) => contained('reading a message', () => receive(secret, ct, at)),
     () => onReconnect(secret),
     (openRelays) => {
       logEvent('sync', openRelays > 0 ? 'connected' : 'offline', {
@@ -216,24 +236,32 @@ function receive(secret: string, ct: string, at?: number): void {
       return;
     }
     if (sync === 'kits') {
-      const kits = (obj as { kits?: Kit[] }).kits;
-      if (Array.isArray(kits)) {
+      const sent = (obj as { kits?: unknown }).kits;
+      const kits = receivedKits(sent);
+      if (kits !== sent) logUnusable(secret, 'kits');
+      if (kits) {
         useKitsStore.getState().mergeRemoteKits(kits);
         markReceived(secret, heardAt);
       }
       return;
     }
   }
-  const remote = obj as GroceryList;
+  const remote = receivedList(obj);
+  if (remote !== obj) logUnusable(secret, 'list');
   if (remote?.shareIdentity?.secret === secret) {
     // mergeRemoteList folds the remote clock in before merging (see clock.ts).
     logEvent('sync', 'received list state', {
       ch: chTag(secret),
-      items: Array.isArray(remote.items) ? remote.items.length : 0,
+      items: remote.items.length,
     });
     useListsStore.getState().mergeRemoteList(remote);
     markReceived(secret, heardAt);
   }
+}
+
+/** Some or all of a message was left out or repaired. Says so, never what. */
+function logUnusable(secret: string, what: 'list' | 'kits'): void {
+  logWarn('sync', 'part of a message could not be used', { ch: chTag(secret), what });
 }
 
 /** On (re)connect, both PUSH our current state (so a peer that is already
@@ -242,9 +270,9 @@ function receive(secret: string, ct: string, at?: number): void {
  *  only fetches, so a device that reconnects while its partner is already
  *  online would never re-share its own state. */
 function onReconnect(secret: string): void {
-  forcePublish(secret);
-  forcePublishKitsOn(secret);
-  sendHello(secret);
+  contained('sending a list', () => forcePublish(secret));
+  contained('sending kits', () => forcePublishKitsOn(secret));
+  contained('saying hello', () => sendHello(secret));
 }
 
 /** Announce ourselves so a peer re-publishes its current state. Debounced. */
@@ -307,8 +335,10 @@ function publishKitsNow(): void {
   const payload = kitsPayload();
   lastKitsPayload = payload;
   for (const [secret, ch] of channels) {
-    sendBoth(ch, seal(secret, payload), 'kits');
-    markSent(secret, Date.now());
+    contained('sending kits', () => {
+      sendBoth(ch, seal(secret, payload), 'kits');
+      markSent(secret, Date.now());
+    });
   }
 }
 
@@ -326,7 +356,7 @@ function scheduleKitsPublish(): void {
   }
   kitsTimer = setTimeout(() => {
     kitsTimer = null;
-    publishKitsNow();
+    contained('sending kits', publishKitsNow);
   }, 700);
 }
 
@@ -340,9 +370,11 @@ function publish(secret: string, list: GroceryList): void {
     clearTimeout(ch.timer);
   }
   ch.timer = setTimeout(() => {
-    ch.lastSent = payload;
-    sendBoth(ch, seal(secret, payload), 'list');
-    markSent(secret, Date.now());
+    contained('sending a list', () => {
+      ch.lastSent = payload;
+      sendBoth(ch, seal(secret, payload), 'list');
+      markSent(secret, Date.now());
+    });
   }, 700);
 }
 
@@ -358,7 +390,7 @@ function reconcile(lists: GroceryList[]): void {
     const secret = sharedSecret(l);
     if (!secret) continue;
     live.add(secret);
-    publish(secret, l);
+    contained('sending a list', () => publish(secret, l));
   }
   // Close channels for lists that are gone / no longer shared.
   for (const [secret, ch] of channels) {
@@ -368,8 +400,8 @@ function reconcile(lists: GroceryList[]): void {
       if (ch.timer) {
         clearTimeout(ch.timer);
       }
-      ch.transport.close();
       channels.delete(secret);
+      contained('closing a channel', () => ch.transport.close());
       dropStatus(secret);
     }
   }
@@ -382,7 +414,7 @@ export function startSyncEngine(): void {
   unsub = useListsStore.subscribe((state) => reconcile(state.lists));
   // Kit edits broadcast on every open channel (debounced). The initial push to
   // already-connected peers is handled by onReconnect's forcePublishKitsOn.
-  unsubKits = useKitsStore.subscribe(() => scheduleKitsPublish());
+  unsubKits = useKitsStore.subscribe(() => contained('sending kits', scheduleKitsPublish));
 }
 
 /** Push current state immediately on every channel, skipping the debounce.
@@ -397,7 +429,7 @@ export function flushSyncEngine(): void {
       clearTimeout(ch.timer);
       ch.timer = null;
     }
-    forcePublish(secret);
+    contained('sending a list', () => forcePublish(secret));
   }
   // Push kit edits too — the 700ms kit debounce would otherwise be suspended
   // mid-wait when the app backgrounds, stranding a just-made kit change.
@@ -406,7 +438,7 @@ export function flushSyncEngine(): void {
     clearTimeout(kitsTimer);
     kitsTimer = null;
   }
-  if (channels.size > 0) publishKitsNow();
+  if (channels.size > 0) contained('sending kits', publishKitsNow);
 }
 
 export function stopSyncEngine(): void {
@@ -431,7 +463,7 @@ export function stopSyncEngine(): void {
     if (ch.timer) {
       clearTimeout(ch.timer);
     }
-    ch.transport.close();
+    contained('closing a channel', () => ch.transport.close());
   }
   channels.clear();
 }

@@ -120,3 +120,10 @@ export function findActiveKitItemByName(
   const n = name.trim().toLowerCase();
   return visibleKitItems(kit).find((it) => it.name.toLowerCase() === n);
 }
+
+/** The newest stamp anywhere in a kit (see latestStamp in data/list.ts). */
+export function latestKitStamp(kit: Kit): number {
+  let latest = Math.max(kit.updatedAt, kit.nameUpdatedAt ?? 0, kit.deletedAt ?? 0);
+  for (const it of kit.items) latest = Math.max(latest, it.updatedAt, it.deletedAt ?? 0);
+  return latest;
+}

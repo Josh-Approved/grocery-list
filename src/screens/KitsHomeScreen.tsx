@@ -11,7 +11,7 @@
  */
 
 import React, { useCallback } from 'react';
-import { View, Text, Pressable, FlatList, StyleSheet } from 'react-native';
+import { View, Text, Pressable, FlatList, StyleSheet, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Plus, MoreHorizontal, ChevronRight, Settings } from 'lucide-react-native';
 import type { KitsTabProps } from './navTypes';
@@ -35,6 +35,7 @@ type Props = KitsTabProps;
 
 export default function KitsHomeScreen({ navigation }: Props) {
   const { c } = useTheme();
+  const { fontScale } = useWindowDimensions();
   const s = makeStyles(c);
   const kits = useKitsStore((st) => st.kits);
   const createKit = useKitsStore((st) => st.createKit);
@@ -138,40 +139,50 @@ export default function KitsHomeScreen({ navigation }: Props) {
     [s, c, navigation, openMenu]
   );
 
+  // At the accessibility text sizes the title and the button don't fit side by
+  // side, and a header that stays put would fill the screen. There the title
+  // takes its own line and the header scrolls away with the list.
+  const bigText = fontScale >= BIG_TEXT;
+  const header = (
+    <View style={[s.header, bigText && s.headerBig, bigText && data.length > 0 && s.headerInList]}>
+      <View style={[s.headerText, bigText && s.headerTextBig]}>
+        <Text style={s.title}>{t('kits.title')}</Text>
+        <Text style={s.subtitle}>{t('kits.subtitle')}</Text>
+      </View>
+      <Pressable
+        onPress={newKit}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel={t('kits.newKit')}
+        style={({ pressed }) => [s.newBtn, pressed && s.rowPressed]}
+      >
+        <Plus size={18} color={c.fg} strokeWidth={1.5} />
+        <Text style={s.newBtnText}>{t('kits.newKit')}</Text>
+      </Pressable>
+      <Pressable
+        onPress={() => navigation.navigate('Settings')}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel={t('settings.title')}
+        style={({ pressed }) => [s.iconBtn, pressed && s.rowPressed]}
+      >
+        <Settings size={20} color={c.fgMuted} strokeWidth={1.5} />
+      </Pressable>
+    </View>
+  );
+
   return (
     <SafeAreaView style={s.safe} edges={['top', 'left', 'right']}>
-      <View style={s.header}>
-        <View style={s.headerText}>
-          <Text style={s.title}>{t('kits.title')}</Text>
-          <Text style={s.subtitle}>{t('kits.subtitle')}</Text>
-        </View>
-        <Pressable
-          onPress={newKit}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel={t('kits.newKit')}
-          style={({ pressed }) => [s.newBtn, pressed && s.rowPressed]}
-        >
-          <Plus size={18} color={c.fg} strokeWidth={1.5} />
-          <Text style={s.newBtnText}>{t('kits.newKit')}</Text>
-        </Pressable>
-        <Pressable
-          onPress={() => navigation.navigate('Settings')}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel={t('settings.title')}
-          style={({ pressed }) => [s.iconBtn, pressed && s.rowPressed]}
-        >
-          <Settings size={20} color={c.fgMuted} strokeWidth={1.5} />
-        </Pressable>
-      </View>
+      {!bigText && header}
 
       <FlatList
+        testID="home-list"
         style={s.flex}
         data={data}
         keyExtractor={(k: Kit) => k.id}
         renderItem={renderItem}
         contentContainerStyle={data.length === 0 ? s.emptyWrap : s.listContent}
+        ListHeaderComponent={bigText ? header : undefined}
         ItemSeparatorComponent={() => <View style={s.sep} />}
         ListEmptyComponent={
           <View style={s.empty}>
@@ -196,6 +207,10 @@ export default function KitsHomeScreen({ navigation }: Props) {
   );
 }
 
+/** Above the largest ordinary iPhone text size (1.35), below the first
+ *  accessibility one (1.8). Android goes up to 2. */
+const BIG_TEXT = 1.5;
+
 function makeStyles(c: Colors) {
   return StyleSheet.create({
     safe: { flex: 1, backgroundColor: c.bg },
@@ -212,6 +227,10 @@ function makeStyles(c: Colors) {
       paddingBottom: space.s5,
     },
     headerText: { flex: 1, paddingRight: space.s5 },
+    headerBig: { flexWrap: 'wrap' },
+    // A list with rows in it already pads its sides.
+    headerInList: { paddingHorizontal: 0 },
+    headerTextBig: { flex: 0, width: '100%', paddingRight: 0 },
     title: {
       ...ty.xl,
       fontFamily: fontFamily.sansSemibold,
@@ -229,9 +248,11 @@ function makeStyles(c: Colors) {
       minHeight: target.min,
       paddingHorizontal: space.s4,
       gap: space.s2,
+      flexShrink: 1,
     },
     newBtnText: {
       ...ty.base,
+      flexShrink: 1,
       fontFamily: fontFamily.sansSemibold,
       color: c.fg,
     },

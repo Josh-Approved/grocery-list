@@ -33,6 +33,7 @@ import {
   StyleSheet,
   AccessibilityInfo,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Languages, Check, X, ChevronRight } from 'lucide-react-native';
 import { t } from '../i18n';
 import {
@@ -75,6 +76,8 @@ export function LanguageSetting({ icon = true }: { icon?: boolean }) {
   const { pref, setPref } = useLocalePreference();
   const [open, setOpen] = useState(false);
   const reduceMotion = useReducedMotion();
+  // Clears Android's three-button bar, which is taller than the usual padding.
+  const sheetBottom = Math.max(space.s7, useSafeAreaInsets().bottom + space.s4);
 
   const options: { key: LocalePref; label: string; sub?: string }[] = [
     { key: 'system', label: t('settings.languageSystem'), sub: t('settings.languageSystemHint') },
@@ -111,7 +114,11 @@ export function LanguageSetting({ icon = true }: { icon?: boolean }) {
         onRequestClose={() => setOpen(false)}
       >
         <Pressable style={s.scrim} onPress={() => setOpen(false)} accessibilityLabel={t('common.cancel')}>
-          <Pressable style={s.sheet} onPress={() => {}} accessibilityViewIsModal>
+          <Pressable
+            style={[s.sheet, { paddingBottom: sheetBottom }]}
+            onPress={() => {}}
+            accessibilityViewIsModal
+          >
             <View style={s.header}>
               <Text style={s.title}>{t('settings.language')}</Text>
               <Pressable
