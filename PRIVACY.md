@@ -2,7 +2,7 @@
 
 Your lists and kits are stored on your phone. There are no accounts and no sign-in, and we don't track what you do. On Android, Google's scanner tells Google how it's working when you scan a share code.
 
-Some things do leave your phone. Sharing a list sends that list to the people you share it with. It can send them kits too: in version 1.0.15 and earlier all of them, in later versions the ones you put on that list. A few other companies are involved in running the app. This page covers both.
+Some things do leave your phone. Sharing a list sends that list to the people you share it with. It can send them kits too: in version 1.0.15 and earlier all of them, in later versions the ones that are on that list. A few other companies are involved in running the app. This page covers both.
 
 ## Sharing a list
 
@@ -21,10 +21,12 @@ When you share a list with someone, the two phones keep each other up to date by
 **In versions after 1.0.15,** a kit is in one place: on one shared list, or just yours.
 
 - **A kit on a shared list goes to everyone on that list.** If anyone on it changes or deletes the kit, that happens for all of them.
-- **A kit that is just yours isn't sent to anyone.** Kits you add from an exported file start out that way.
+- **A kit that is just yours isn't sent to anyone.** Kits you add from an exported file start out that way. If a kit was on a shared list before, the app tells that list the kit is gone, but not what's in it. People who had it may still have a copy, and a phone on version 1.0.15 or earlier can pass its copy on.
 - **When you update,** kits you had go on the list you share. If you share several, each list gets its own copy, because the people on them had those kits already. If you share none, your kits are just yours.
+- **New kits start out just yours, with one exception.** If you had kits and shared exactly one list when you updated, new kits start on that list for as long as it's the only one you share. You can move a kit at any time.
 - **If someone on the list still has version 1.0.15 or earlier,** their phone passes that list's kits on, as described next.
-- **When you delete a shared list,** the kits on it stay on your phone, just yours.
+- **When you delete a shared list,** the kits on it stay on your phone, just yours. If the same kit is also on another list you share, it stays only there.
+- **Your last changes to a list you delete still go to the others.** If there's no connection, the app keeps those changes, a copy of the list and its kits, and the list's key until they've gone out. After 14 days it stops trying and removes them the next time it starts or connects.
 
 **In versions 1.0.4 to 1.0.15,** sharing or joining a list shares your whole kit collection:
 

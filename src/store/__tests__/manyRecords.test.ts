@@ -9,6 +9,7 @@ jest.mock('../db', () => ({
   loadAllKits: async () => mockSaved.kits,
   saveList: async () => {},
   saveKit: async () => {},
+  saveKits: async () => {},
   getSyncMeta: async () => null,
   setSyncMeta: async () => {},
 }));

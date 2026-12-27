@@ -117,7 +117,14 @@ just-you kit. It is this phone's own note and is never sent.
   the screens go by the kit's *key* (`kitKey`: place and id), not its id.
 - Moving a kit makes a new one in the new place and deletes the old one there.
   Deleting is for everyone on that list, and leaves other lists' copies alone.
-- When a list leaves the phone, its kits stay as just-you kits.
+- A deleted kit goes out as its id and dates (`kitsToSend` in `store/kits.ts`).
+  Its name and items stay on this phone, for Undo.
+- A list that a kit was moved away from hears of it only once the kit is saved in
+  its new place.
+- When a list leaves the phone, its kits stay as just-you kits, except one that is
+  also on another of this person's lists. Its connection stays open, unseen, until
+  a relay has its last state (`sync/leaving.ts`). That survives a restart and ends
+  after 14 days. Nothing that arrives on it is read.
 
 **Phones on 1.0.4 to 1.0.15** have one collection and send all of it on every
 channel. They still sync with later versions, and three things follow:
@@ -130,10 +137,36 @@ channel. They still sync with later versions, and three things follow:
   two phones doing it arrive at the same one).
 - `sync/phones.ts` notes which lists were lately used by such a phone.
 
-**Updating** from one of those versions gives each kit its place, once, in one
-transaction (`placeOldKits` in `store/db.ts`): no shared list, just you; one, that
-list; several, a copy on each under the same id. The old table is kept for 90
-days.
+**Updating** from one of those versions gives each kit its place
+(`store/oldKits.ts`): no shared list, just you; one, that list; several, a copy on
+each under the same id.
+
+- The new table (`placed_kits`) and columns are made in a step that may fail. On a
+  full phone everything shows from the old table, changes wait in memory, and the
+  next change or launch tries again.
+- Where the kits go is saved before any of them moves, and every try uses that.
+  No write is left open across an `await`: each is one statement that can be
+  repeated.
+- The old table (`kits`) is only read. Every launch compares it with marks of what
+  was taken over, so going back to an older version and updating again brings
+  along what was made there. It goes after 90 days in which it held nothing new.
+
+**The same shared list twice** on one phone becomes one entry at launch
+(`store/oneEntry.ts`).
+
+**Known limits**
+
+- A phone restored from a backup made before a kit was moved off a list loses
+  that kit: the list says it was deleted there, and the backup doesn't have the
+  one it became.
+- When two people each delete the same kit from a different list before their
+  phones have heard from each other, it can stay on both.
+- When somebody changes a kit while it is getting a new id elsewhere, the list can
+  have it twice, as two separate kits.
+- A note cleared on 1.0.15 can come back if a later version changed the same item
+  meanwhile. That phone doesn't say when a note was cleared, and guessing could
+  drop a note somebody wrote.
+- Deleted kits are kept for good, on the phone and in what is sent.
 
 ### Notes
 
@@ -177,8 +210,8 @@ merge-participating field with `clock.now()`, never `Date.now()`.
   list ids; the shared secret is the join key. Keep the local id through a merge.
 - **Sharing is permanent.** A list's secret is minted once and never rotates:
   "pair once, synced forever."
-- **A kit is sent to its own list and nowhere else.** `kitsPayload` in
-  `sync/index.ts` is the only place that decides it.
+- **A kit is sent to its own list and nowhere else.** `kitsToSend` in
+  `store/kits.ts` is the only place that decides it.
 - **Stamp with the logical clock, not the wall clock.** (See above.)
 - **Nothing is added on its own.** Items come from the people on the list, their
   kits, Siri or an imported file.
