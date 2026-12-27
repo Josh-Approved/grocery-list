@@ -1,6 +1,8 @@
 import { MAX_NOTE, addLine, datedNote, kitLine, mergeNote, noteDate, noteMark, withNote, withoutKitLines } from '../note';
-import { makeItem, type GroceryItem } from '../list';
+import { makeItem, makeList, type GroceryItem } from '../list';
+import { mergeList } from '../../sync/merge';
 import { mergeRecordSet } from '../../sync/mergeRecordSet';
+import { mergeList as mergeList1015 } from '../../../qa/compat/phone-1.0.15/sync/merge';
 
 const row = (over: Partial<GroceryItem>): GroceryItem => ({ ...makeItem('Flour'), id: 'i1', addedAt: 1, checkedUpdatedAt: 1, ...over });
 const merge = (a: GroceryItem, b: GroceryItem) => mergeRecordSet([a], [b], mergeNote)[0];
@@ -24,6 +26,16 @@ describe('a note has a date of its own', () => {
     expect(oldMerge(recounted, merged)).toEqual(merged);
     expect(oldMerge(renoted, merged)).toEqual(merged);
     expect(merge(merged, recounted)).toBe(merged);
+  });
+
+  test('the same between whole lists, one of them on 1.0.15', () => {
+    const shared = { ...makeList('Weekly'), id: 'l', shareIdentity: { secret: 'k', createdAt: 1 } };
+    const listOf = (it: GroceryItem) => ({ ...shared, items: [it], updatedAt: it.updatedAt });
+    // It changes the number and passes on the date of the note it had.
+    const theirs = listOf({ ...withNote(base, 'white', 100), quantity: 3, updatedAt: 300 });
+    const mine = mergeList(listOf(renoted), theirs);
+    expect(mine.items[0]).toMatchObject({ note: 'wholemeal', quantity: 3 });
+    expect(mergeList1015(theirs, mine).items[0]).toEqual(mine.items[0]);
   });
 
   test('clearing one counts as writing it', () => {

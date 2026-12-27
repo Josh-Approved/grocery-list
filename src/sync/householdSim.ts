@@ -25,7 +25,7 @@
  */
 
 import type { GroceryList } from '../data/list';
-import type { Kit } from '../data/kit';
+import { kitKey, type Kit } from '../data/kit';
 import { rng } from './simHarness';
 import { makeFakeSqlite, type FakeSqlite } from '../store/fakeSqlite';
 
@@ -42,6 +42,8 @@ interface App {
   engine: Engine;
   clock: Clock;
   adds?: typeof import('../store/kitAdds');
+  /** Forget what the app keeps in memory only while it is open. */
+  forget: () => void;
   /** The statements that made this version's tables, to repeat on a new disk. */
   setup: string[];
   /** The database this app is running on now. */
@@ -142,7 +144,7 @@ export const fakeExpoSqlite = {
 
 /** Replace the clock and the timers. Returns how to put them back. */
 export function installSimTime(): () => void {
-  const real = { now: Date.now, set: globalThis.setTimeout, clear: globalThis.clearTimeout };
+  const real = { now: Date.now, random: Math.random, set: globalThis.setTimeout, clear: globalThis.clearTimeout };
   Date.now = () => now + (active?.skew ?? 0);
   globalThis.setTimeout = ((fn: () => void, ms = 0) => {
     const id = nextTimer++;
@@ -154,6 +156,7 @@ export function installSimTime(): () => void {
   }) as unknown as typeof clearTimeout;
   return () => {
     Date.now = real.now;
+    Math.random = real.random;
     globalThis.setTimeout = real.set;
     globalThis.clearTimeout = real.clear;
   };
@@ -185,6 +188,10 @@ function pass(ms: number): void {
   now = until;
 }
 
+function fresh<T>(store: { getInitialState: () => T; setState: (state: T, replace: true) => void }): void {
+  store.setState(store.getInitialState(), true);
+}
+
 const apps = new Map<string, App>();
 let crypto: Crypto;
 
@@ -196,6 +203,9 @@ function appFor(slot: number, old: boolean): App {
   if (known) return known;
   let app!: App;
   jest.isolateModules(() => {
+    const [status, phones, adds] = old
+      ? []
+      : [require('./status'), require('./phones'), require('../store/kitAdds')];
     app = old
       ? {
           old,
@@ -203,6 +213,7 @@ function appFor(slot: number, old: boolean): App {
           kits: require('../../qa/compat/phone-1.0.15/store/kits').useKitsStore,
           engine: require('../../qa/compat/phone-1.0.15/sync/index'),
           clock: require('../../qa/compat/phone-1.0.15/sync/clock'),
+          forget: () => fresh(require('../../qa/compat/phone-1.0.15/sync/status').useSyncStatusStore),
           setup: [],
           disk: null,
         }
@@ -213,9 +224,17 @@ function appFor(slot: number, old: boolean): App {
           engine: require('./index'),
           clock: require('./clock'),
           adds: require('../store/kitAdds'),
+          forget: () => {
+            fresh(status.useSyncStatusStore);
+            fresh(phones.usePhonesStore);
+            fresh(adds.useKitAddsStore);
+          },
           setup: [],
           disk: null,
         };
+    require('tweetnacl').setPRNG((bytes: Uint8Array, n: number) => {
+      for (let i = 0; i < n; i++) bytes[i] = Math.floor(Math.random() * 256);
+    });
     crypto ??= require('./crypto');
   });
   apps.set(key, app);
@@ -254,6 +273,8 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
   const out: Outcome = {
     lost: [], crossed: [], justYou: [], cameBack: [], disagree: [], passedOn: 0, goneAlong: 0, kitsChecked: 0, deletionsChecked: 0, compared: 0, updates: 0, messages: 0, restless: false,
   };
+  // Ids and keys too, so that a household can be run again exactly.
+  Math.random = rng(seed + 1_000_000);
   now = START + seed * 1000;
   timers = [];
   let marks = 0;
@@ -270,7 +291,7 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
   /** `mark` + `secret` of a copy that has to survive a deletion elsewhere. */
   const spared = new Set<string>();
   const changedBy = new Map<string, Set<Phone>>();
-  /** `mark` + `secret` of every kit that left a phone for a list. */
+  /** `id` + `secret` of every kit that left a phone for a list. */
   const sent = new Set<string>();
   /** Lists that one old phone was on: it makes one pile of them. */
   let linked: Set<string>[] = [];
@@ -281,7 +302,7 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
   const listsOf = (p: Phone) => p.app.lists.getState().lists;
   const secretsOf = (p: Phone) =>
     listsOf(p).flatMap((l) => (l.shareIdentity ? [l.shareIdentity.secret] : []));
-  const keyOf = (p: Phone, k: Kit) => (p.app.old || !k.place ? k.id : `${k.place}/${k.id}`);
+  const keyOf = (p: Phone, k: Kit) => (p.app.old ? k.id : kitKey(k));
   const secretOf = (p: Phone, k: Kit) =>
     listsOf(p).find((l) => k.place !== undefined && l.id === k.place)?.shareIdentity?.secret;
   const together = (secret: string): Set<string> => {
@@ -326,7 +347,7 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     if (message?._sync !== 'kits') return;
     for (const kit of message.kits as Kit[]) {
       const mark = markOf(kit) ?? '?';
-      sent.add(`${mark} ${secret}`);
+      if (kit.deletedAt == null) sent.add(`${kit.id} ${secret}`);
       if (p.app.old) continue;
       const say = `${p.name} sent ${mark} to list ${secrets.indexOf(secret)}`;
       if ('place' in kit) out.crossed.push(`${say} with its place`);
@@ -394,8 +415,9 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     active = p;
     opening = app;
     app.clock._resetForTest();
-    app.lists.setState(app.lists.getInitialState(), true);
-    app.kits.setState(app.kits.getInitialState(), true);
+    fresh(app.lists);
+    fresh(app.kits);
+    app.forget();
     await Promise.all([app.lists.getState().hydrate(), app.kits.getState().hydrate()]);
     await app.adds?.loadKitAdds();
     p.subs.clear();
@@ -484,10 +506,10 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
 
   function taken(p: Phone, kit: Kit, where: string[]): void {
     const mark = markOf(kit) ?? '';
-    const here = placesOf(p).get(mark);
-    for (const secret of secrets) {
+    const twins = live(p.app.kits.getState().kits).filter((k) => k.id === kit.id && k !== kit);
+    for (const secret of where.length > 0 && secrets.includes(where[0]) ? secrets : []) {
       spared.delete(`${mark} ${secret}`);
-      if (!p.app.old && here?.has(secret) && !where.includes(secret)) spared.add(`${mark} ${secret}`);
+      if (!p.app.old && twins.some((k) => secretOf(p, k) === secret)) spared.add(`${mark} ${secret}`);
     }
     for (const secret of where) {
       removed.add(`${mark} ${secret}`);
@@ -583,6 +605,9 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     if (!list) return;
     const { secret } = list.shareIdentity!;
     const before = placesOf(p);
+    const wentOut = new Set(
+      live(p.app.kits.getState().kits).filter((k) => sent.has(`${k.id} ${secret}`)).map(markOf)
+    );
     p.app.lists.getState().deleteList(list.id);
     const after = placesOf(p);
     // What it deleted there may not have been sent yet, and won't be now.
@@ -590,8 +615,8 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     before.forEach((where, mark) => {
       out.kitsChecked++;
       if (!after.has(mark)) out.lost.push(`${p.name} lost ${mark} by leaving a list`);
-      // Nobody else can have a kit that never went out.
-      if (where.has(secret) && !sent.has(`${mark} ${secret}`)) allowed.get(mark)?.delete(secret);
+      // One that never went out from there leaves with its owner.
+      if (where.has(secret) && !wentOut.has(mark)) removed.add(`${mark} ${secret}`);
     });
   }
 
