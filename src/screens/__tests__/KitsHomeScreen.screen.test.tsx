@@ -38,6 +38,8 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 jest.mock('../../store/db', () => ({
   loadAllKits: jest.fn(async () => []),
   saveKit: jest.fn(async () => {}),
+  saveKits: jest.fn(async () => {}),
+  removeKitRow: jest.fn(async () => {}),
   loadAllLists: jest.fn(async () => []),
   saveList: jest.fn(async () => {}),
   deleteListFromDb: jest.fn(async () => {}),
@@ -51,20 +53,27 @@ jest.mock('../../store/db', () => ({
 
 import KitsHomeScreen from '../KitsHomeScreen';
 import { useKitsStore } from '../../store/kits';
+import { useListsStore } from '../../store/lists';
+import { makeList } from '../../data/list';
+import { kitKey, makeKit } from '../../data/kit';
+import { makeShareIdentity } from '../../sync/share';
+import { useRemovedKitStore } from '../../navigation/removedKit';
 
 function resetStore() {
   useKitsStore.setState({ kits: [], hydrated: true });
+  useListsStore.setState({ lists: [], hydrated: true });
+  useRemovedKitStore.setState({ removed: null });
 }
 
 function nav() {
   return { navigate: jest.fn(), goBack: jest.fn() } as any;
 }
 
-async function renderScreen(navigation = nav()) {
+async function renderScreen(navigation = nav(), listId?: string) {
   // RNTL v14's render is async — await it, then read via the `screen` singleton.
   await render(
     <SafeAreaProvider initialMetrics={METRICS}>
-      <KitsHomeScreen navigation={navigation} route={{ params: {} } as any} />
+      <KitsHomeScreen navigation={navigation} route={{ params: listId ? { listId } : {} } as any} />
     </SafeAreaProvider>
   );
   return { navigation };
@@ -175,5 +184,70 @@ describe('KitsHomeScreen', () => {
 
     await user.press(screen.getByRole('button', { name: 'Settings' }));
     expect(navigation.navigate).toHaveBeenCalledWith('Settings');
+  });
+
+  describe('with a shared list', () => {
+    const home = { ...makeList('Home'), shareIdentity: makeShareIdentity() };
+    const onHome = { ...makeKit('Tacos'), place: home.id };
+    const mine = { ...makeKit('Soup'), updatedAt: 1 };
+
+    beforeEach(() => {
+      useListsStore.setState({ lists: [home], hydrated: true });
+      useKitsStore.setState({ kits: [onHome, mine], hydrated: true });
+    });
+
+    it('says who has each kit, just yours first', async () => {
+      await renderScreen();
+      expect(screen.getByText('Empty · Just you')).toBeOnTheScreen();
+      expect(screen.getByText('Empty · Home')).toBeOnTheScreen();
+      expect(
+        screen.getAllByRole('button', { name: /, Empty, / }).map((b) => b.props.accessibilityLabel)
+      ).toEqual(['Soup, Empty, Just you', 'Tacos, Empty, Home']);
+    });
+
+    it('opens "Who has this kit?" from the menu', async () => {
+      const user = userEvent.setup();
+      await renderScreen();
+      await user.press(screen.getByRole('button', { name: 'Options for Soup' }));
+      await user.press(screen.getByRole('button', { name: 'Share' }));
+      expect(await screen.findByRole('header', { name: 'Who has this kit?' })).toBeOnTheScreen();
+    });
+
+    it('names the list when deleting a kit on it', async () => {
+      const user = userEvent.setup();
+      await renderScreen();
+      await user.press(screen.getByRole('button', { name: 'Options for Tacos' }));
+      await user.press(screen.getByRole('button', { name: 'Delete' }));
+      expect(
+        await screen.findByText('Delete Tacos for everyone on Home? This cannot be undone.')
+      ).toBeOnTheScreen();
+    });
+
+    it("shows one list's kits, with Back", async () => {
+      const user = userEvent.setup();
+      const { navigation } = await renderScreen(nav(), home.id);
+      expect(screen.getByRole('header', { name: 'Kits on this list' })).toBeOnTheScreen();
+      expect(screen.getByText('Tacos')).toBeOnTheScreen();
+      expect(screen.queryByText('Soup')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'New kit' })).toBeNull();
+      await user.press(screen.getByRole('button', { name: 'Back' }));
+      expect(navigation.goBack).toHaveBeenCalled();
+    });
+
+    it('says when the list has no kits', async () => {
+      useKitsStore.setState({ kits: [mine] });
+      await renderScreen(nav(), home.id);
+      expect(screen.getByText('No kits on this list yet.')).toBeOnTheScreen();
+    });
+
+    it('brings back a kit someone else deleted, with Undo', async () => {
+      useKitsStore.getState().deleteKit(kitKey(onHome));
+      useRemovedKitStore.setState({ removed: { key: kitKey(onHome), name: 'Tacos' } });
+      const user = userEvent.setup();
+      await renderScreen();
+      expect(screen.getByText('Removed Tacos')).toBeOnTheScreen();
+      await user.press(screen.getByRole('button', { name: 'Undo' }));
+      expect(screen.getByRole('button', { name: 'Tacos, Empty, Home' })).toBeOnTheScreen();
+    });
   });
 });

@@ -160,6 +160,7 @@ export const APP_STRINGS = {
     badLinkTitle: "This link doesn't work",
     badLinkBody: 'Part of it may be missing. Ask the person who sent it to share the list again.',
     badCode: "This code doesn't work. Ask the other person to show you their list's code again.",
+    kitsRow: 'Kits on this list',
   },
   reorder: {
     title: 'Reorder aisles',
@@ -236,6 +237,11 @@ export const APP_STRINGS = {
     notePlaceholder: 'e.g. 500 g, or the big one',
     noteHint: 'The note goes on the list with the item.',
     deleteSharedConfirm: 'Delete {name} for everyone on {list}? This cannot be undone.',
+    metaJustYou: '{items} · Just you',
+    metaList: '{items} · {list}',
+    share: 'Share',
+    summaryWhere: '{name}, {items}, {where}',
+    listEmpty: 'No kits on this list yet.',
   },
   // Extends the shell settings namespace (title/appearance/theme*/language*/
   // yourData/about/export/import/nothingImported/couldntExport/couldntRead).

@@ -132,6 +132,7 @@ const de = {
     badLinkTitle: 'Dieser Link funktioniert nicht',
     badLinkBody: 'Vielleicht fehlt ein Teil davon. Bitte die Person, die ihn geschickt hat, die Liste noch einmal zu teilen.',
     badCode: 'Dieser Code funktioniert nicht. Bitte die andere Person, dir den Code ihrer Liste noch einmal zu zeigen.',
+    kitsRow: 'Sets auf dieser Liste',
   },
   reorder: {
     title: 'Gänge neu ordnen',
@@ -205,6 +206,11 @@ const de = {
     notePlaceholder: 'z. B. 500 g oder die große',
     noteHint: 'Die Notiz kommt mit dem Artikel auf die Liste.',
     deleteSharedConfirm: '{name} für alle auf {list} löschen? Das lässt sich nicht rückgängig machen.',
+    metaJustYou: '{items} · Nur du',
+    metaList: '{items} · {list}',
+    share: 'Teilen',
+    summaryWhere: '{name}, {items}, {where}',
+    listEmpty: 'Noch keine Sets auf dieser Liste.',
   },
   settings: {
     exportLists: 'Listen und Sets exportieren',

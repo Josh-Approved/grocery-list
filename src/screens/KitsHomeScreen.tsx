@@ -1,5 +1,7 @@
 /**
- * Kits home — every kit the user has, newest first.
+ * Kits home — every kit the user has: just this person's first, then each
+ * shared list's, newest first in each. Opened from a list's sharing screen it
+ * shows only that list's.
  *
  * A kit is a reusable bundle of items you buy together for one thing you make.
  * Create one, open it to edit, or rename / duplicate / delete via a per-row
@@ -10,13 +12,21 @@
  * Sibling of ListsHomeScreen; same row + header + empty-state shapes.
  */
 
-import React, { useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import { View, Text, Pressable, FlatList, StyleSheet, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Plus, MoreHorizontal, ChevronRight, Settings } from 'lucide-react-native';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import type { RootStackParamList } from '../../App';
 import type { KitsTabProps } from './navTypes';
 import { useKitsStore } from '../store/kits';
-import { kitItemCount, kitKey, visibleKits, type Kit } from '../data/kit';
+import { useListsStore } from '../store/lists';
+import { kitsByPlace, placeOf, sharedListsOf } from '../store/kitPlaces';
+import { kitItemCount, kitKey, type Kit } from '../data/kit';
+import { useKitPlaceSheet } from '../components/KitPlaceSheet';
+import { ScreenHeader } from '../components/ScreenHeader';
+import { Snackbar } from '../components/Snackbar';
+import { useRemovedKitStore } from '../navigation/removedKit';
 import { useActionMenu, usePrompt, useConfirm } from '../components/Dialogs';
 import { t } from '../i18n';
 import {
@@ -31,9 +41,12 @@ import {
 } from '../theme';
 import { boundedContent } from '../theme';
 
-type Props = KitsTabProps;
+type Props = KitsTabProps | NativeStackScreenProps<RootStackParamList, 'ListKits'>;
 
-export default function KitsHomeScreen({ navigation }: Props) {
+export default function KitsHomeScreen({ navigation, route }: Props) {
+  const listId = route.params?.listId;
+  // Both routes reach the same places from here.
+  const go = navigation as KitsTabProps['navigation'];
   const { c } = useTheme();
   const { fontScale } = useWindowDimensions();
   const s = makeStyles(c);
@@ -42,15 +55,24 @@ export default function KitsHomeScreen({ navigation }: Props) {
   const renameKit = useKitsStore((st) => st.renameKit);
   const duplicateKit = useKitsStore((st) => st.duplicateKit);
   const deleteKit = useKitsStore((st) => st.deleteKit);
+  const restoreKit = useKitsStore((st) => st.restoreKit);
+  const lists = useListsStore((st) => st.lists);
+  const shared = sharedListsOf(lists);
 
   const menu = useActionMenu();
   const prompt = usePrompt();
   const confirm = useConfirm();
+  const places = useKitPlaceSheet();
+  const removed = useRemovedKitStore((st) => st.removed);
+  const dismissRemoved = useCallback(() => useRemovedKitStore.setState({ removed: null }), []);
 
-  // Live kits, newest activity first.
+  // By where they live, newest activity first within each.
   const data = React.useMemo(
-    () => visibleKits(kits).sort((a, b) => b.updatedAt - a.updatedAt),
-    [kits]
+    () =>
+      kitsByPlace(kits, lists)
+        .filter((group) => !listId || group.place === listId)
+        .flatMap((group) => [...group.kits].sort((a, b) => b.updatedAt - a.updatedAt)),
+    [kits, lists, listId]
   );
 
   const newKit = useCallback(() => {
@@ -60,10 +82,10 @@ export default function KitsHomeScreen({ navigation }: Props) {
       confirmLabel: t('common.create'),
       onSubmit: (name) => {
         const id = createKit(name);
-        navigation.navigate('KitDetail', { kitId: id });
+        go.navigate('KitDetail', { kitId: id });
       },
     });
-  }, [prompt, createKit, navigation]);
+  }, [prompt, createKit, go]);
 
   const openMenu = useCallback(
     (kit: Kit) => {
@@ -81,6 +103,9 @@ export default function KitsHomeScreen({ navigation }: Props) {
                 onSubmit: (name) => renameKit(kitKey(kit), name),
               }),
           },
+          ...(shared.length > 0
+            ? [{ label: t('kits.share'), onPress: () => places.open(kitKey(kit)) }]
+            : []),
           {
             label: t('kits.duplicate'),
             onPress: () => duplicateKit(kitKey(kit)),
@@ -88,39 +113,56 @@ export default function KitsHomeScreen({ navigation }: Props) {
           {
             label: t('common.delete'),
             destructive: true,
-            onPress: () =>
+            onPress: () => {
+              const list = shared.find((l) => l.id === placeOf(kit, lists));
               confirm.open({
                 title: t('kits.deleteKit'),
-                message: t('kits.deleteKitConfirm'),
+                message: list
+                  ? t('kits.deleteSharedConfirm', { name: kit.name, list: list.name })
+                  : t('kits.deleteKitConfirm', { name: kit.name }),
                 confirmLabel: t('common.delete'),
                 destructive: true,
                 onConfirm: () => deleteKit(kitKey(kit)),
-              }),
+              });
+            },
           },
         ],
       });
     },
-    [menu, prompt, confirm, renameKit, duplicateKit, deleteKit]
+    [menu, prompt, confirm, renameKit, duplicateKit, deleteKit, shared, lists, places.open]
   );
 
   const renderItem = useCallback(
     ({ item }: { item: Kit }) => {
       const count = kitItemCount(item);
+      const items =
+        count === 0
+          ? t('common.empty')
+          : t(count === 1 ? 'kits.itemsOne' : 'kits.itemsOther', { count });
+      // With no shared list the answer is always "just you", so it isn't said.
+      const list = shared.find((l) => l.id === placeOf(item, lists));
+      const where = list ? list.name : t('kits.justYou');
       return (
         <Pressable
           style={({ pressed }) => [s.row, pressed && s.rowPressed]}
-          onPress={() => navigation.navigate('KitDetail', { kitId: kitKey(item) })}
+          onPress={() => go.navigate('KitDetail', { kitId: kitKey(item) })}
           accessibilityRole="button"
-          accessibilityLabel={t('kits.kitSummary', { name: item.name, count })}
+          accessibilityLabel={
+            shared.length > 0
+              ? t('kits.summaryWhere', { name: item.name, items, where })
+              : t('kits.kitSummary', { name: item.name, count })
+          }
         >
           <View style={s.rowMain}>
             <Text style={s.rowName} numberOfLines={2}>
               {item.name}
             </Text>
             <Text style={s.rowMeta}>
-              {count === 0
-                ? t('common.empty')
-                : t(count === 1 ? 'kits.itemsOne' : 'kits.itemsOther', { count })}
+              {shared.length === 0
+                ? items
+                : list
+                  ? t('kits.metaList', { items, list: list.name })
+                  : t('kits.metaJustYou', { items })}
             </Text>
           </View>
           <Pressable
@@ -136,7 +178,7 @@ export default function KitsHomeScreen({ navigation }: Props) {
         </Pressable>
       );
     },
-    [s, c, navigation, openMenu]
+    [s, c, go, openMenu, shared, lists]
   );
 
   // At the accessibility text sizes the title and the button don't fit side by
@@ -160,7 +202,7 @@ export default function KitsHomeScreen({ navigation }: Props) {
         <Text style={s.newBtnText}>{t('kits.newKit')}</Text>
       </Pressable>
       <Pressable
-        onPress={() => navigation.navigate('Settings')}
+        onPress={() => go.navigate('Settings')}
         hitSlop={8}
         accessibilityRole="button"
         accessibilityLabel={t('settings.title')}
@@ -172,8 +214,15 @@ export default function KitsHomeScreen({ navigation }: Props) {
   );
 
   return (
-    <SafeAreaView style={s.safe} edges={['top', 'left', 'right']}>
-      {!bigText && header}
+    <SafeAreaView
+      style={s.safe}
+      edges={listId ? ['top', 'left', 'right', 'bottom'] : ['top', 'left', 'right']}
+    >
+      {listId ? (
+        <ScreenHeader title={t('share.kitsRow')} onBack={() => navigation.goBack()} />
+      ) : (
+        !bigText && header
+      )}
 
       <FlatList
         testID="home-list"
@@ -182,27 +231,42 @@ export default function KitsHomeScreen({ navigation }: Props) {
         keyExtractor={kitKey}
         renderItem={renderItem}
         contentContainerStyle={data.length === 0 ? s.emptyWrap : s.listContent}
-        ListHeaderComponent={bigText ? header : undefined}
+        ListHeaderComponent={bigText && !listId ? header : undefined}
         ItemSeparatorComponent={() => <View style={s.sep} />}
         ListEmptyComponent={
-          <View style={s.empty}>
-            <Text style={s.emptyTitle}>{t('kits.emptyTitle')}</Text>
-            <Text style={s.emptyBody}>{t('kits.emptyBody')}</Text>
-            <Pressable
-              onPress={newKit}
-              accessibilityRole="button"
-              accessibilityLabel={t('kits.createKit')}
-              style={({ pressed }) => [s.emptyBtn, pressed && s.rowPressed]}
-            >
-              <Text style={s.emptyBtnText}>{t('kits.createKit')}</Text>
-            </Pressable>
-          </View>
+          listId ? (
+            <View style={s.empty}>
+              <Text style={s.emptyBody}>{t('kits.listEmpty')}</Text>
+            </View>
+          ) : (
+            <View style={s.empty}>
+              <Text style={s.emptyTitle}>{t('kits.emptyTitle')}</Text>
+              <Text style={s.emptyBody}>{t('kits.emptyBody')}</Text>
+              <Pressable
+                onPress={newKit}
+                accessibilityRole="button"
+                accessibilityLabel={t('kits.createKit')}
+                style={({ pressed }) => [s.emptyBtn, pressed && s.rowPressed]}
+              >
+                <Text style={s.emptyBtnText}>{t('kits.createKit')}</Text>
+              </Pressable>
+            </View>
+          )
         }
+      />
+
+      <Snackbar
+        visible={!!removed}
+        message={removed ? t('detail.removed', { name: removed.name }) : ''}
+        actionLabel={t('common.undo')}
+        onAction={() => removed && restoreKit(removed.key)}
+        onDismiss={dismissRemoved}
       />
 
       {menu.element}
       {prompt.element}
       {confirm.element}
+      {places.element}
     </SafeAreaView>
   );
 }

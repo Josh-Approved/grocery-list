@@ -131,6 +131,7 @@ const ja = {
     badLinkTitle: 'このリンクは使えません',
     badLinkBody: 'リンクの一部が欠けているのかもしれません。送ってくれた人に、もう一度リストを共有してもらってください。',
     badCode: 'このコードは使えません。相手の人に、リストのコードをもう一度見せてもらってください。',
+    kitsRow: 'このリストのキット',
   },
   reorder: {
     title: '売り場を並べ替え',
@@ -204,6 +205,11 @@ const ja = {
     notePlaceholder: '例：500 g、大きいほう',
     noteHint: 'メモは品物と一緒にリストに入ります。',
     deleteSharedConfirm: '「{list}」の全員から「{name}」を削除しますか？この操作は取り消せません。',
+    metaJustYou: '{items}・あなただけ',
+    metaList: '{items}・{list}',
+    share: '共有',
+    summaryWhere: '{name}、{items}、{where}',
+    listEmpty: 'このリストにはまだキットがありません。',
   },
   settings: {
     exportLists: 'リストとキットを書き出す',

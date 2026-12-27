@@ -129,6 +129,7 @@ const it = {
     badLinkTitle: 'Questo link non funziona',
     badLinkBody: "Forse ne manca una parte. Chiedi a chi te l'ha inviato di condividere di nuovo la lista.",
     badCode: "Questo codice non funziona. Chiedi all'altra persona di mostrarti di nuovo il codice della sua lista.",
+    kitsRow: 'Kit di questa lista',
   },
   reorder: {
     title: 'Riordina i reparti',
@@ -202,6 +203,11 @@ const it = {
     notePlaceholder: 'es. 500 g, o quello grande',
     noteHint: "La nota va sulla lista con l'articolo.",
     deleteSharedConfirm: 'Eliminare {name} per tutte le persone in {list}? Non si può annullare.',
+    metaJustYou: '{items} · Solo tu',
+    metaList: '{items} · {list}',
+    share: 'Condividi',
+    summaryWhere: '{name}, {items}, {where}',
+    listEmpty: 'Ancora nessun kit in questa lista.',
   },
   settings: {
     exportLists: 'Esporta liste e kit',

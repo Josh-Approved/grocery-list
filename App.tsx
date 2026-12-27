@@ -67,6 +67,8 @@ export type RootStackParamList = {
   Share: { listId: string };
   JoinList: { secret: string };
   WhatsNew: { kind: WhatsNew };
+  /** The Kits screen showing one list's kits, from that list's sharing. */
+  ListKits: { listId: string };
   Acknowledgements: undefined;
 };
 
@@ -74,7 +76,7 @@ export type RootStackParamList = {
  *  one tap away — you build kits here and select them while adding to a list. */
 export type TabParamList = {
   ListsTab: undefined;
-  KitsTab: undefined;
+  KitsTab: { listId?: string } | undefined;
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -240,6 +242,7 @@ export default function App() {
         <Stack.Screen name="Tabs" component={MainTabs} />
         <Stack.Screen name="ListDetail" component={ListDetailScreen} />
         <Stack.Screen name="KitDetail" component={KitDetailScreen} />
+        <Stack.Screen name="ListKits" component={KitsHomeScreen} />
         <Stack.Screen
           name="ReorderAisles"
           component={ReorderAislesScreen}
