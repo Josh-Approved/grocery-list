@@ -356,3 +356,18 @@ test('Undo for an item leaves alone what somebody else did with it since', () =>
   expect(K().getKit('A/k')!.items).toMatchObject([{ name: 'Salsa', quantity: 4, note: 'the hot one' }]);
   expect(K().getKit('A/k')!.items[0].deletedAt).toBeUndefined();
 });
+
+test('a kit that is moved keeps its name, items, amounts and notes', () => {
+  useKitsStore.setState({ kits: [kit('k', 'A')], hydrated: true });
+  K().setKitItemQuantity('A/k', 'salsa', 7);
+  K().setKitItemNote('A/k', 'salsa', 'the hot one');
+  K().addKitItem('A/k', 'Chips', 'en', 'Snacks');
+  for (const place of ['B', JUST_YOU, 'A']) {
+    const key = K().moveKit(kitKey(visibleKits(K().kits)[0]), place)!;
+    expect(visibleKits(K().kits)).toHaveLength(1);
+    expect(K().getKit(key)).toMatchObject({
+      name: 'Kit k',
+      items: [{ name: 'Salsa', quantity: 7, note: 'the hot one', category: 'Pantry' }, { name: 'Chips', quantity: 1, category: 'Snacks' }],
+    });
+  }
+});
