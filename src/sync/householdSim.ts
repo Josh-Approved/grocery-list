@@ -286,6 +286,9 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
   const allowed = new Map<string, Set<string>>();
   /** `mark` + `secret` where someone took the kit away, and who. */
   const removed = new Set<string>();
+  /** The same, also where someone put it back since: an old phone may have taken
+   *  the deletion along to its other lists in between. */
+  const everRemoved = new Set<string>();
   /** The same by the kit's id, as [secret, id, mark, who]. */
   let deletions: [string, string, string, Phone][] = [];
   /** `mark` + `secret` of a copy that has to survive a deletion elsewhere. */
@@ -332,7 +335,10 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
       const mark = markOf(k);
       if (!mark) continue;
       for (const s of mine) {
-        if (k.deletedAt != null) removed.add(`${mark} ${s}`);
+        if (k.deletedAt != null) {
+          removed.add(`${mark} ${s}`);
+          everRemoved.add(`${mark} ${s}`);
+        }
         allow(mark, s);
       }
     }
@@ -513,6 +519,7 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     }
     for (const secret of where) {
       removed.add(`${mark} ${secret}`);
+      everRemoved.add(`${mark} ${secret}`);
       deletions.push([secret, kit.id, mark, p]);
     }
   }
@@ -670,6 +677,7 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     linked = [];
     allowed.clear();
     removed.clear();
+    everRemoved.clear();
     changedBy.clear();
     deletions = [];
     phones.forEach((p) => placesOf(p).forEach((where, mark) => where.forEach((s) => s && allow(mark, s))));
@@ -721,7 +729,7 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
         // A list nobody was left on when the kit went there can't tell anyone.
         out.kitsChecked++;
         if (placesOf(p).get(mark)?.has(secret)) continue;
-        const along = [...together(secret)].some((s) => removed.has(`${mark} ${s}`));
+        const along = [...together(secret)].some((s) => s !== secret && everRemoved.has(`${mark} ${s}`));
         if (along && !spared.has(`${mark} ${secret}`)) out.goneAlong++;
         else out.lost.push(`${mark} is not on list ${n} on ${p.name}`);
       }
