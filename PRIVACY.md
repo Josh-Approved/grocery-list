@@ -9,7 +9,7 @@ Some things do leave your phone. Sharing a list sends that list to the people yo
 When you share a list with someone, the two phones keep each other up to date by passing small encrypted messages back and forth.
 
 - **No account, ever.** Sharing is a link or a QR code. Nobody signs up for anything.
-- **Sharing starts when you open a list's share screen,** before you send the link, and even if you only open it to scan someone's code. A locked copy of the list goes to the relays then, and in version 1.0.15 and earlier one of all your kits.
+- **When sharing starts.** In versions after 1.0.15, when you tap Send link, Copy or Show the code on a list's share screen. Opening that screen, or scanning from it, sends nothing. In version 1.0.15 and earlier, sharing starts as soon as you open a list's share screen, before you send the link, and even if you only open it to scan someone's code. A locked copy of the list goes to the relays then, and in those earlier versions one of all your kits.
 - **Anyone with the link can join.** Whoever has the link or QR code can see that list and change it, and the link doesn't expire. Send it only to people you want on the list. The app you send it with may be able to see the link too. From version 1.0.13, the link uses a joshapproved.com address, so it opens a page on our site if the app isn't installed. The part that unlocks the list comes after the # and is never sent to us.
 - **Kits can go too.** Which ones depends on your version of the app, as described under "Your kits" below.
 - **We don't run a server.** The messages travel through free, public servers called relays. We don't own, operate, or pay for them.
@@ -44,7 +44,7 @@ If you export your lists and kits, the app hands a single file to the system sha
 If you aren't sure where an old file went:
 
 1. Ask everyone on the list to keep any file they export private, and to update once a version after 1.0.15 is out. Until they update, every new file they export holds the keys again.
-2. For every shared list that was in the file, have one person choose Duplicate, then share the copy with the people who should have it. The copy has "(copy)" after its name, and nothing is crossed off. A list counts as shared if anyone ever opened its share screen.
+2. For every shared list that was in the file, have one person choose Duplicate, then share the copy with the people who should have it. The copy has "(copy)" after its name, and nothing is crossed off. A list counts as shared if it shows as shared, or if anyone on 1.0.15 or earlier ever opened its share screen.
 3. Everyone deletes the old list, on every phone that has it. Don't open its old link again: that brings the old list back and shares what you put on it with anyone using the old file.
 
 Once that's done for every shared list in the file, whoever has it gets nothing you add from then on. Until then, the kits on that list can still reach them, and in version 1.0.15 and earlier all of your kits. It can't take back what they already have. The file still shows what was in it, and the relays may still hold a locked copy of the old list and your kits, as last sent, which the old key opens until the relay clears it out. If you no longer need an old file, delete it.

@@ -59,6 +59,8 @@ jest.mock('react-native-qrcode-svg', () => {
   };
 });
 
+jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn(async () => true) }));
+
 // Camera permission is controllable per-test via this mutable holder.
 const cameraState = {
   granted: false,
@@ -80,7 +82,13 @@ jest.mock('expo-camera', () => {
   };
 });
 
+import * as Clipboard from 'expo-clipboard';
 import ShareScreen from '../ShareScreen';
+import { useKitsStore } from '../../store/kits';
+import { makeKit } from '../../data/kit';
+import { channelId } from '../../sync/crypto';
+import { noteHeard, usePhonesStore } from '../../sync/phones';
+import { useSyncStatusStore } from '../../sync/status';
 import { useListsStore } from '../../store/lists';
 import { makeList } from '../../data/list';
 import { buildShareLink } from '../../sync/share';
@@ -145,14 +153,26 @@ describe('ShareScreen', () => {
     expect(navigation.goBack).toHaveBeenCalledTimes(1);
   });
 
-  it('says that kits are shared too, when sharing and when scanning', async () => {
+  const secretOf = (id: string) =>
+    useListsStore.getState().lists.find((l) => l.id === id)?.shareIdentity?.secret;
+
+  it('shares nothing by being opened, or by scanning', async () => {
     const list = seedList();
+    cameraState.granted = true;
     const user = userEvent.setup();
     await renderScreen(list.id);
-    expect(screen.getByText(/also gets all of your kits/)).toBeOnTheScreen();
 
+    expect(screen.getByRole('header', { name: 'Share this list' })).toBeOnTheScreen();
+    expect(screen.queryByLabelText('qr')).toBeNull();
+    expect(screen.queryByText('On this list')).toBeNull();
     await user.press(screen.getByRole('button', { name: 'Scan a code instead' }));
-    expect(await screen.findByText(/also gets all of your kits/)).toBeOnTheScreen();
+    expect(screen.getByText(/get that list and its kits/)).toBeOnTheScreen();
+    expect(secretOf(list.id)).toBeUndefined();
+  });
+
+  it('says which kits go along', async () => {
+    await renderScreen(seedList().id);
+    expect(screen.getByText(/the kits on this list, not your others/)).toBeOnTheScreen();
   });
 
   it('opens the OS share sheet with the pairing link on Send link', async () => {
@@ -166,11 +186,55 @@ describe('ShareScreen', () => {
     await user.press(screen.getByRole('button', { name: 'Send link' }));
 
     // Sharing minted the list's secret, and the OS sheet got its link.
-    const secret =
-      useListsStore.getState().lists.find((l) => l.id === list.id)
-        ?.shareIdentity?.secret ?? '';
-    expect(secret).not.toBe('');
+    const secret = secretOf(list.id)!;
     expect(shareSpy).toHaveBeenCalledWith({ message: buildShareLink(secret) });
+    expect(screen.getByRole('header', { name: 'Sharing' })).toBeOnTheScreen();
+  });
+
+  it('copies the link on Copy, and says so', async () => {
+    const list = seedList();
+    const user = userEvent.setup();
+    await renderScreen(list.id);
+
+    await user.press(screen.getByRole('button', { name: 'Copy' }));
+
+    expect(Clipboard.setStringAsync).toHaveBeenCalledWith(buildShareLink(secretOf(list.id)!));
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeOnTheScreen();
+  });
+
+  it('shows the code on Show the code', async () => {
+    const list = seedList();
+    const user = userEvent.setup();
+    await renderScreen(list.id);
+
+    await user.press(screen.getByRole('button', { name: 'Show the code' }));
+
+    expect(secretOf(list.id)).toBeDefined();
+    expect(screen.getByRole('image', { name: 'QR code for this list' })).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Show the code' })).toBeNull();
+  });
+
+  it('once shared, says who was seen and opens the kits on the list', async () => {
+    const list = seedList();
+    const secret = useListsStore.getState().shareList(list.id)!;
+    useKitsStore.setState({ kits: [{ ...makeKit('Tacos'), place: list.id }, makeKit('Soup')] });
+    usePhonesStore.setState({ phones: {} });
+    useSyncStatusStore.setState({ bySecret: {} });
+    const user = userEvent.setup();
+    const { navigation } = await renderScreen(list.id);
+
+    expect(screen.getByText('Nothing from the other phone yet')).toBeOnTheScreen();
+    expect(screen.queryByText(/older version/)).toBeNull();
+    expect(screen.getByText(/we do not know who they are/)).toBeOnTheScreen();
+    await user.press(screen.getByRole('button', { name: 'Kits on this list, 1' }));
+    expect(navigation.navigate).toHaveBeenCalledWith('ListKits', { listId: list.id });
+
+    await act(async () => {
+      noteHeard(channelId(secret), 'them', Date.now(), true);
+      useSyncStatusStore.getState().patch(secret, { lastReceivedAt: Date.now() });
+    });
+    expect(screen.getByText('Other phone seen just now')).toBeOnTheScreen();
+    expect(screen.getByText(/older version of the app/)).toBeOnTheScreen();
   });
 
   it('requests camera permission and enters scan mode on Scan a code instead', async () => {

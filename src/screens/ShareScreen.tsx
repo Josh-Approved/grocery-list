@@ -4,6 +4,10 @@
  * Person 1: a QR + a link, sent however they like. Person 2: scan it or tap
  * it. No account, no sign-up, ever. After this one handshake the two devices
  * stay synced forever (the link is just the introduction).
+ *
+ * Opening this screen sends nothing. A list is shared, and goes out, on Send
+ * link, Copy or Show the code. From then on the screen also says what is known
+ * about who is on it and which kits are.
  */
 
 import React, { useCallback, useRef, useState } from 'react';
@@ -14,15 +18,23 @@ import {
   ScrollView,
   Share,
   StyleSheet,
+  AccessibilityInfo,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import QRCode from 'react-native-qrcode-svg';
+import * as Clipboard from 'expo-clipboard';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { X, Share2, ScanLine } from 'lucide-react-native';
+import { X, Share2, ScanLine, Copy, QrCode } from 'lucide-react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../../App';
 import { useListsStore } from '../store/lists';
+import { useKitsStore } from '../store/kits';
+import { kitsForList, sharedSecret } from '../store/kitPlaces';
 import { buildShareLink, parseShareLink } from '../sync/share';
+import { useChannelStatus } from '../sync/status';
+import { relativeAgo } from '../lib/relativeAgo';
+import { useOlderPhone } from '../components/useOlderPhone';
+import { ValueRow } from '../components/ValueRow';
 import { askAbout, inviteTarget } from '../navigation/invites';
 import { t } from '../i18n';
 import {
@@ -44,19 +56,45 @@ export default function ShareScreen({ route, navigation }: Props) {
   const { c } = useTheme();
   const s = makeStyles(c);
 
-  const list = useListsStore((st) => st.lists.find((l) => l.id === listId));
+  const lists = useListsStore((st) => st.lists);
+  const list = lists.find((l) => l.id === listId);
+  const kits = useKitsStore((st) => st.kits);
   const shareList = useListsStore((st) => st.shareList);
 
   const [scanning, setScanning] = useState(false);
   const [badCode, setBadCode] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
 
-  const secret = list ? shareList(listId) : null;
+  // Only what the list already has: looking at this screen shares nothing.
+  const secret = list ? sharedSecret(list) : undefined;
   const link = secret ? buildShareLink(secret) : '';
+  const { lastReceivedAt } = useChannelStatus(secret);
+  const olderPhone = useOlderPhone(secret);
+  const kitCount = secret ? kitsForList(kits, lists, listId).here.length : 0;
+  const [copied, setCopied] = useState(false);
+
+  /** Shares the list, if it isn't yet, and gives its link. */
+  const takeLink = useCallback(() => {
+    const made = shareList(listId);
+    return made ? buildShareLink(made) : null;
+  }, [shareList, listId]);
 
   const onSend = useCallback(() => {
-    if (link) Share.share({ message: link }).catch(() => {});
-  }, [link]);
+    const message = takeLink();
+    if (message) Share.share({ message }).catch(() => {});
+  }, [takeLink]);
+
+  const onCopy = useCallback(async () => {
+    const made = takeLink();
+    if (!made) return;
+    try {
+      await Clipboard.setStringAsync(made);
+    } catch {
+      return;
+    }
+    setCopied(true);
+    AccessibilityInfo.announceForAccessibility(t('share.copied'));
+  }, [takeLink]);
 
   // The camera reports a code it can see many times a second.
   const handled = useRef(false);
@@ -93,7 +131,7 @@ export default function ShareScreen({ route, navigation }: Props) {
     <SafeAreaView style={s.safe} edges={['top', 'left', 'right', 'bottom']}>
       <View style={s.header}>
         <Text style={s.title} accessibilityRole="header">
-          {scanning ? t('share.scanCode') : t('share.shareThis')}
+          {scanning ? t('share.scanCode') : t(secret ? 'share.title' : 'share.shareThis')}
         </Text>
         <Pressable
           onPress={() =>
@@ -131,10 +169,25 @@ export default function ShareScreen({ route, navigation }: Props) {
             <Text style={s.kitsNote}>{t('share.kitsNote')}</Text>
           </View>
           {link ? (
-            <View style={s.qrCard}>
+            <View
+              style={s.qrCard}
+              accessible
+              accessibilityRole="image"
+              accessibilityLabel={t('share.qrA11y')}
+            >
               <QRCode value={link} size={216} backgroundColor="#FFFFFF" />
             </View>
-          ) : null}
+          ) : (
+            <Pressable
+              onPress={takeLink}
+              accessibilityRole="button"
+              accessibilityLabel={t('share.showCode')}
+              style={({ pressed }) => [s.showCode, pressed && s.pressed]}
+            >
+              <QrCode size={24} color={c.fg} strokeWidth={1.5} />
+              <Text style={s.ghostText}>{t('share.showCode')}</Text>
+            </Pressable>
+          )}
           <Pressable
             onPress={onSend}
             accessibilityRole="button"
@@ -143,6 +196,15 @@ export default function ShareScreen({ route, navigation }: Props) {
           >
             <Share2 size={18} color={c.inkButtonText} strokeWidth={1.5} />
             <Text style={s.primaryText}>{t('share.sendLink')}</Text>
+          </Pressable>
+          <Pressable
+            onPress={onCopy}
+            accessibilityRole="button"
+            accessibilityLabel={t(copied ? 'share.copied' : 'share.copy')}
+            style={({ pressed }) => [s.ghostBtn, pressed && s.pressed]}
+          >
+            <Copy size={18} color={c.fg} strokeWidth={1.5} />
+            <Text style={s.ghostText}>{t(copied ? 'share.copied' : 'share.copy')}</Text>
           </Pressable>
           <Pressable
             onPress={startScan}
@@ -156,6 +218,26 @@ export default function ShareScreen({ route, navigation }: Props) {
             <ScanLine size={18} color={c.fg} strokeWidth={1.5} />
             <Text style={s.ghostText}>{t('share.scanInstead')}</Text>
           </Pressable>
+
+          {secret ? (
+            <View style={s.section}>
+              <Text style={s.sectionTitle} accessibilityRole="header">
+                {t('share.onThisList')}
+              </Text>
+              <Text style={s.sectionText}>
+                {lastReceivedAt == null
+                  ? t('detail.sync.partnerNever')
+                  : t('detail.sync.partnerSeen', { when: relativeAgo(lastReceivedAt, Date.now()) })}
+              </Text>
+              {olderPhone ? <Text style={s.warning}>{t('share.oldPhoneKits')}</Text> : null}
+              <ValueRow
+                label={t('share.kitsRow')}
+                value={String(kitCount)}
+                onPress={() => navigation.navigate('ListKits', { listId })}
+              />
+              <Text style={s.sectionText}>{t('share.noNames')}</Text>
+            </View>
+          ) : null}
         </ScrollView>
       )}
     </SafeAreaView>
@@ -241,6 +323,21 @@ function makeStyles(c: Colors) {
       minHeight: target.min,
     },
     ghostText: { ...ty.base, fontFamily: fontFamily.sans, color: c.fg },
+    showCode: {
+      alignSelf: 'stretch',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: space.s3,
+      paddingVertical: space.s7,
+      backgroundColor: c.bgElevated,
+      borderRadius: radius.lg,
+      borderWidth: hairline,
+      borderColor: c.hairline,
+    },
+    section: { alignSelf: 'stretch', gap: space.s3 },
+    sectionTitle: { ...ty.base, fontFamily: fontFamily.sansSemibold, color: c.fg },
+    sectionText: { ...ty.sm, fontFamily: fontFamily.sans, color: c.fgMuted },
+    warning: { ...ty.sm, fontFamily: fontFamily.sans, color: c.fg },
     scanWrap: { flex: 1, alignItems: 'center', gap: space.s5 },
     camera: {
       width: '86%',
