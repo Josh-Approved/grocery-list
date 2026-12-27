@@ -98,8 +98,8 @@ layers, bottom to top:
 Tying them together, **`sync/index.ts`** (the engine) keeps one transport per
 shared list, publishes the (encrypted) whole list when it changes locally, and
 merges whatever arrives. Kits ride the same channels as a separate control
-message, and they aren't tied to a list: the whole kit collection goes out on
-every open channel. See [Kits and who gets them](#kits-and-who-gets-them).
+message: a list's channel carries the kits that live on that list, and no
+others. See [Kits and who gets them](#kits-and-who-gets-them).
 
 On (re)connect the engine sends a `hello`; any peer that hears one re-publishes
 its full state, which is how a just-opened or just-joined device converges within
@@ -107,21 +107,44 @@ seconds instead of waiting for the other side to make an edit.
 
 ### Kits and who gets them
 
-There is one kit collection per phone. Everyone this phone shares any list with
-gets all of it:
+A kit lives in one place: one shared list, or just this person
+(`store/kitPlaces.ts`). `place` on a kit is the list's local id, or absent for a
+just-you kit. It is this phone's own note and is never sent.
 
-- Sharing or joining any list sends every kit to that list's channel, whether or
-  not the kit was ever used with that list.
-- Kits that arrive are merged into the same collection, and that change publishes
-  the collection again on every channel. So a kit received from one group is
-  passed on to every other group this phone shares a list with.
-- Merging is by kit id, so an edit or a delete by anyone who has the kit reaches
-  the others too.
-- With no shared list there is no channel, and kits stay on the phone. Deleting a
-  shared list closes its channel on that phone. Kits already received stay.
+- A list's channel carries the kits whose place is that list. A just-you kit is
+  never sent. What arrives on a channel is merged into that list's kits only.
+- The same kit id on two lists is two kits. The store's actions, the database and
+  the screens go by the kit's *key* (`kitKey`: place and id), not its id.
+- Moving a kit makes a new one in the new place and deletes the old one there.
+  Deleting is for everyone on that list, and leaves other lists' copies alone.
+- When a list leaves the phone, its kits stay as just-you kits.
 
-Kits have worked this way since they were added in 1.0.4. Older versions ignore
-the kit message.
+**Phones on 1.0.4 to 1.0.15** have one collection and send all of it on every
+channel. They still sync with later versions, and three things follow:
+
+- They pass a list's kits on to their other lists. Later versions can't prevent
+  that.
+- A deletion on one of their lists deletes the kit on all of them. So before a
+  later version deletes a kit from one list, its own copies on other lists go on
+  under a new id (`nowId`, worked out from the list's secret and the old id, so
+  two phones doing it arrive at the same one).
+- `sync/phones.ts` notes which lists were lately used by such a phone.
+
+**Updating** from one of those versions gives each kit its place, once, in one
+transaction (`placeOldKits` in `store/db.ts`): no shared list, just you; one, that
+list; several, a copy on each under the same id. The old table is kept for 90
+days.
+
+### Notes
+
+A note has its own date (`data/note.ts`), so a changed number doesn't undo a note
+written elsewhere. When a merge takes the losing copy's note, the item is dated a
+millisecond on, because versions up to 1.0.15 go by that date alone.
+
+### Joining
+
+A link or a scanned code only leads to a question (`navigation/invites.ts`,
+`JoinListScreen`). `joinShared` runs when the person says yes, and not before.
 
 ### What relays can see
 
@@ -151,6 +174,8 @@ merge-participating field with `clock.now()`, never `Date.now()`.
   list ids; the shared secret is the join key. Keep the local id through a merge.
 - **Sharing is permanent.** A list's secret is minted once and never rotates:
   "pair once, synced forever."
+- **A kit is sent to its own list and nowhere else.** `kitsPayload` in
+  `sync/index.ts` is the only place that decides it.
 - **Stamp with the logical clock, not the wall clock.** (See above.)
 - **Nothing is added on its own.** Items come from the people on the list, their
   kits, Siri or an imported file.
@@ -212,8 +237,11 @@ npm test           # Jest: the sync trust core lives in src/sync/__tests__
 
 The trust core (the CRDT merge, the clock, and a property fuzzer that throws
 random skew/offline/restart/loss at 2–3 simulated devices and asserts
-convergence) is in `src/sync/__tests__`. If you change anything in `src/sync` or
-`src/store`, those tests are the first gate. Type-check with `npx tsc --noEmit`.
+convergence) is in `src/sync/__tests__`. `householdSim.test.ts` runs households
+of this version and the real 1.0.15 code (`qa/compat/phone-1.0.15`) together;
+`SIM_RUNS=2000` makes it a long run and prints what it counted. If you change
+anything in `src/sync` or `src/store`, those tests are the first gate. Type-check
+with `npx tsc --noEmit`.
 
 Builds are produced with EAS (`eas build`) for both the App Store and Google
 Play; both platforms ship in lockstep.
