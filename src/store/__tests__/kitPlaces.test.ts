@@ -300,3 +300,45 @@ describe('bringing a deleted kit back', () => {
     expect(['A/k', 'A/none', 'A/old'].map((key) => K().restoreKit(key))).toEqual([false, false, false]);
   });
 });
+
+describe('doing something with a kit that went on under a new id in the meantime', () => {
+  // The kit on B gets a new id when its copy on A goes, on this phone or another.
+  const both = () =>
+    useKitsStore.setState({ kits: ['A', 'B'].map((place) => kit('k', place)), hydrated: true });
+  const kitOnB = () => {
+    expect(names('B')).toHaveLength(1);
+    return live('B')[0];
+  };
+
+  test('Undo for an item puts it back in the kit there is now', () => {
+    both();
+    const item = K().getKit('B/k')!.items[0];
+    K().deleteKitItem('B/k', item.id);
+    K().deleteKit('A/k');
+    expect(kitOnB().id).not.toBe('k');
+    K().restoreKitItems('B/k', [item]);
+    expect(visibleKitItems(kitOnB()).map((it) => it.name)).toEqual(['Salsa']);
+  });
+
+  test('so does what was typed in a sheet that was open', () => {
+    both();
+    K().moveKit('A/k', JUST_YOU);
+    K().setKitItemNote('B/k', 'salsa', 'the hot one');
+    K().setKitItemName('B/k', 'salsa', 'Salsa verde');
+    K().setKitItemQuantity('B/k', 'salsa', 3);
+    K().addKitItem('B/k', 'Chips');
+    K().renameKit('B/k', 'Taco night');
+    expect(kitOnB()).toMatchObject({
+      name: 'Taco night',
+      items: [{ name: 'Salsa verde', quantity: 3, note: 'the hot one' }, { name: 'Chips' }],
+    });
+    expect(K().getKit('B/k')).toBe(kitOnB());
+  });
+
+  test('and deleting it deletes the one there is now', () => {
+    both();
+    K().deleteKit('A/k');
+    K().deleteKit('B/k');
+    expect(names('B')).toEqual([]);
+  });
+});

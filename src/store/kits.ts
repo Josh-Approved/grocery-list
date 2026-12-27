@@ -80,6 +80,8 @@ interface KitsState {
   /** Returns the new kit's key. It is just this person's, unless `home` says
    *  otherwise. */
   createKit: (name?: string) => string;
+  /** Here and in every action below, the key of a kit that went on under a new id
+   *  finds the kit there is now. */
   getKit: (key: string) => Kit | undefined;
   renameKit: (key: string, name: string) => void;
   /** Returns the copy's key. A copy never goes to more people than the kit. */
@@ -275,7 +277,9 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
   }
 
   /** Map one kit by key through `fn`, bump its updatedAt, persist. */
-  function mutate(key: string, fn: (k: Kit) => Kit): void {
+  function mutate(asked: string, fn: (k: Kit) => Kit): void {
+    // The screen may still have the id it opened with.
+    const key = followKit(get().kits, asked);
     settle(key);
     let updated: Kit | undefined;
     set((s) => ({
@@ -359,7 +363,11 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
       return kitKey(kit);
     },
 
-    getKit: (key) => get().kits.find((k) => kitKey(k) === key),
+    getKit: (key) => {
+      const { kits } = get();
+      const now = followKit(kits, key);
+      return kits.find((k) => kitKey(k) === now);
+    },
 
     renameKit: (key, name) => {
       const trimmed = name.trim();
@@ -396,7 +404,7 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
     },
 
     deleteKit: (key) => {
-      settle(key);
+      settle(followKit(get().kits, key));
       const kit = get().getKit(key);
       if (!kit || kit.deletedAt != null) return;
       const changed = takeOff(kit);
@@ -417,12 +425,12 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
     },
 
     moveKit: (key, target) => {
-      settle(key);
+      settle(followKit(get().kits, key));
       const kit = get().getKit(key);
       if (!kit || kit.deletedAt != null) return null;
       const place = placeOf({ place: target }, lists());
       if (place !== target) return null; // that list has just gone
-      if (placeOf(kit, lists()) === place) return key;
+      if (placeOf(kit, lists()) === place) return kitKey(kit);
       // The same kit is there already, from update day or an older phone: one
       // is enough.
       const twin = visibleKits(get().kits).find(

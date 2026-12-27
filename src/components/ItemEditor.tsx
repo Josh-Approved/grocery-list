@@ -40,7 +40,7 @@ import { Stepper } from './Stepper';
 import { useListsStore } from '../store/lists';
 import { useAccountStore } from '../store/account';
 import { useKitsStore } from '../store/kits';
-import { kitKey, type KitItem } from '../data/kit';
+import { type KitItem } from '../data/kit';
 import { MAX_QTY, type GroceryItem } from '../data/list';
 import { MAX_NOTE } from '../data/note';
 import { DEFAULT_CATEGORY_ORDER, categoryLabel } from '../data/categories';
@@ -97,7 +97,7 @@ export function useItemEditor(): {
     target_?.listId !== undefined ? st.lists.find((l) => l.id === target_.listId) : undefined
   );
   const kit = useKitsStore((st) =>
-    target_?.kitKey !== undefined ? st.kits.find((k) => kitKey(k) === target_.kitKey) : undefined
+    target_?.kitKey !== undefined ? st.getKit(target_.kitKey) : undefined
   );
   const forKit = target_?.kitKey !== undefined;
   const listItem = list?.items.find((i) => i.id === target_?.itemId);
