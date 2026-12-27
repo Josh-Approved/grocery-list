@@ -77,6 +77,19 @@ export function mergeNote<T extends NotedRecord>(win: T, lose: T): T {
   return { ...withNote(win, lose.note, noteDate(lose)), updatedAt: win.updatedAt + 1 };
 }
 
+/**
+ * For kits, whose deleted items keep what they were. A deleted item takes a later
+ * note over as well, or it would be gone for good once the deletion is undone.
+ * The item's date stays: a deletion needs no answer from any phone.
+ */
+export function mergeKitNote<T extends NotedRecord>(win: T, lose: T): T {
+  if (win.deletedAt == null) return mergeNote(win, lose);
+  if (!isStamped(lose) || (win.note ?? '') === (lose.note ?? '')) return win;
+  // Words without a date came from an older version, and may be the newest.
+  const known = isStamped(win) ? noteDate(win) : win.note ? Infinity : 0;
+  return noteDate(lose) > known ? withNote(win, lose.note, noteDate(lose)) : win;
+}
+
 const LINE = '\n';
 const SOURCE = ' \u00b7 ';
 

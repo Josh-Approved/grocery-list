@@ -204,6 +204,20 @@ describe('a note on a kit item', () => {
     }
   });
 
+  test('stays when the item was deleted meanwhile and that is undone', () => {
+    const gone: KitItem = { ...plain, updatedAt: 41, deletedAt: 40 };
+    const undone: KitItem = { ...plain, updatedAt: 60 };
+    // Whoever wrote it hears of the deletion first, in any order and more than once.
+    for (const [a, b] of [[noted, gone], [gone, noted]]) {
+      const here = mergeKits(mergeKits(of(a), of(b)), of(gone));
+      expect(only(here).deletedAt).toBe(40);
+      expect(mergeKits(here, of(gone))).toEqual(here);
+      expect(mergeKits(of(gone), here)).toEqual(here);
+      expect(only(mergeKits(here, of(undone)))).toMatchObject({ note: '500 g' });
+      expect(only(mergeKits(of(undone), here))).toMatchObject({ note: '500 g' });
+    }
+  });
+
   test('stays when a phone on 1.0.15 changes the item and sends it back', () => {
     const there = mergeKits1015([], of(noted));
     const changed = of({ ...only(there), quantity: 4, updatedAt: 30 });
