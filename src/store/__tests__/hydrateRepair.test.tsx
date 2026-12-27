@@ -17,7 +17,15 @@ const mockDeleted: string[] = [];
 const mockKits: { ready: Promise<void> | null } = { ready: null };
 const mockClock = { unreadable: false };
 const mockDb = {
-  execAsync: async () => undefined,
+  // The one step that gives the kits of an older version their places.
+  execAsync: async (sql: string) => {
+    for (const [, place] of sql.matchAll(/INTO placed_kits \([^)]*\) SELECT '([^']*)'/g)) {
+      const table = (mockTables.placed_kits ??= []);
+      for (const row of mockTables.kits) {
+        if (!table.some((r) => r.place === place && r.id === row.id)) table.push({ place, ...row, extra: null });
+      }
+    }
+  },
   getFirstAsync: async (sql: string) => {
     if (mockClock.unreadable && /FROM sync_meta/.test(sql)) throw new Error('disk I/O error');
     return null;
@@ -25,7 +33,8 @@ const mockDb = {
   getAllAsync: async (sql: string) => {
     if (/PRAGMA table_info\(lists\)/.test(sql)) return [{ name: 'nameUpdatedAt' }];
     const from = /FROM (\w+)/.exec(sql);
-    if (from?.[1] === 'kits') await mockKits.ready;
+    if (from?.[1] === 'sqlite_master') return [{ name: 'kits' }];
+    if (from?.[1] === 'placed_kits') await mockKits.ready;
     return from ? (mockTables[from[1]] ?? []).map((r) => ({ ...r })) : [];
   },
   runAsync: async (sql: string, params: unknown[] = []) => {
@@ -35,7 +44,7 @@ const mockDb = {
       insert[2].split(',').forEach((c, i) => (row[c.trim()] = params[i]));
       const key = 'id' in row ? 'id' : 'k';
       const table = (mockTables[insert[1]] ??= []);
-      const at = table.findIndex((r) => r[key] === row[key]);
+      const at = table.findIndex((r) => r[key] === row[key] && r.place === row.place);
       if (at >= 0) table[at] = row;
       else table.push(row);
       return;
@@ -155,6 +164,9 @@ async function load(): Promise<void> {
 /** Let the background saves land. */
 const settle = () => new Promise((r) => setTimeout(r, 5));
 
+/** The lists, and the kits as they were before they had places. */
+const asOldVersionLeftIt = () => JSON.stringify([mockTables.lists, mockTables.kits]);
+
 const names = () => useListsStore.getState().lists.map((l) => l.name).sort();
 const byName = (name: string) => useListsStore.getState().lists.find((l) => l.name === name)!;
 const kitNames = () => useKitsStore.getState().kits.map((k) => k.name).sort();
@@ -184,14 +196,16 @@ describe('healthy data is left alone', () => {
     const kits = [kit('Tacos'), { ...kit('Old'), deletedAt: Date.now() }];
     mockTables.lists = [listRow(shared), listRow(list('Party'))];
     mockTables.kits = kits.map((k) => kitRow(k));
-    const before = JSON.stringify(mockTables);
+    const before = asOldVersionLeftIt();
 
     await load();
 
     expect(names()).toEqual(['Party', 'Shared']);
     expect(byName('Shared')).toEqual(shared);
-    expect(JSON.parse(JSON.stringify(useKitsStore.getState().kits))).toEqual(JSON.parse(JSON.stringify(kits)));
-    expect(JSON.stringify(mockTables)).toBe(before);
+    expect(JSON.parse(JSON.stringify(useKitsStore.getState().kits))).toEqual(
+      JSON.parse(JSON.stringify(kits.map((k) => ({ ...k, place: shared.id }))))
+    );
+    expect(asOldVersionLeftIt()).toBe(before);
   });
 
   test('a list saved before names had their own date still loads', async () => {
@@ -207,12 +221,12 @@ describe('a saved sharing key that is not the usual length', () => {
     const short = Buffer.alloc(30, 7).toString('base64');
     const l = list('Family shop', short);
     mockTables.lists = [listRow(l)];
-    const before = JSON.stringify(mockTables);
+    const before = asOldVersionLeftIt();
     await load();
     expect(byName('Family shop')).toEqual(l);
     startSyncEngine();
     expect(mockChannels).toEqual([channelId(short)]);
-    expect(JSON.stringify(mockTables)).toBe(before);
+    expect(asOldVersionLeftIt()).toBe(before);
   });
 });
 
@@ -391,16 +405,19 @@ describe('saved records that are not usable', () => {
   test('a kit saved with a date years ahead can be renamed and deleted for good', async () => {
     const ahead = Date.now() + 3650 * DAY;
     const k = { ...kit('Tacos'), nameUpdatedAt: ahead, updatedAt: ahead };
+    const home = list('Home', newSecret());
+    const key = `${home.id}/${k.id}`;
+    mockTables.lists = [listRow(home)];
     mockTables.kits = [kitRow(k)];
     await load();
     expect(useKitsStore.getState().kits.flatMap(kitProblems)).toEqual([]);
 
-    useKitsStore.getState().renameKit(k.id, 'My tacos');
-    useKitsStore.getState().mergeRemoteKits([{ ...k, nameUpdatedAt: ahead, updatedAt: ahead }]);
-    expect(useKitsStore.getState().getKit(k.id)!.name).toBe('My tacos');
-    useKitsStore.getState().deleteKit(k.id);
-    useKitsStore.getState().mergeRemoteKits([{ ...k, nameUpdatedAt: ahead, updatedAt: ahead }]);
-    expect(useKitsStore.getState().getKit(k.id)!.deletedAt).toBeDefined();
+    useKitsStore.getState().renameKit(key, 'My tacos');
+    useKitsStore.getState().mergeRemoteKits(home.id, [{ ...k, nameUpdatedAt: ahead, updatedAt: ahead }]);
+    expect(useKitsStore.getState().getKit(key)!.name).toBe('My tacos');
+    useKitsStore.getState().deleteKit(key);
+    useKitsStore.getState().mergeRemoteKits(home.id, [{ ...k, nameUpdatedAt: ahead, updatedAt: ahead }]);
+    expect(useKitsStore.getState().getKit(key)!.deletedAt).toBeDefined();
   });
 });
 

@@ -55,9 +55,10 @@ import { mergeKits } from '../mergeKits';
 import { _resetForTest as resetClock } from '../clock';
 import { LIVE_KIND, STORED_KIND } from '../transport';
 import { startSyncEngine, stopSyncEngine } from '../index';
+import { KITS_VERSION } from '../phones';
 import { rng } from '../simHarness';
 import { makeItem, makeList, type GroceryItem, type GroceryList } from '../../data/list';
-import { makeKit, makeKitItem, type Kit } from '../../data/kit';
+import { kitKey, makeKit, makeKitItem, type Kit } from '../../data/kit';
 
 interface WireEvent {
   id: string;
@@ -101,13 +102,17 @@ afterAll(() => {
   (globalThis as { WebSocket?: unknown }).WebSocket = realWebSocket;
 });
 
+/** The kits are the ones on the list. A phone also notes that they are there,
+ *  which it keeps to itself: `on` and `off` add and remove that note. */
 type Phone = { list: GroceryList; kits: Kit[] };
+const on = (phone: Phone): Kit[] => phone.kits.map((k) => ({ ...k, place: phone.list.id }));
+const off = (kits: Kit[]): Kit[] => kits.map(({ place: _place, ...k }) => k);
 const json = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
 function wake(phone: Phone): FakeWebSocket {
   FakeWebSocket.all = [];
   useListsStore.setState({ lists: [phone.list], hydrated: true });
-  useKitsStore.setState({ kits: phone.kits, hydrated: true });
+  useKitsStore.setState({ kits: on(phone), hydrated: true, home: phone.list.id });
   startSyncEngine();
   const ws = FakeWebSocket.all[0];
   ws.readyState = 1;
@@ -133,7 +138,7 @@ function exchange(from: Phone, to: Phone): { after: Phone; resent: { list: Groce
   for (const ev of frames) deliver(ws, ev);
   const after = {
     list: useListsStore.getState().lists[0],
-    kits: useKitsStore.getState().kits,
+    kits: off(useKitsStore.getState().kits),
   };
   sleep();
   return { after, resent: readOut(framesFrom(after)) };
@@ -168,7 +173,7 @@ afterEach(() => {
 /** A stretch of ordinary use on one phone, through the real store actions. */
 function useTheApp(phone: Phone, rand: () => number, steps: number): Phone {
   useListsStore.setState({ lists: [phone.list], hydrated: true });
-  useKitsStore.setState({ kits: phone.kits, hydrated: true });
+  useKitsStore.setState({ kits: on(phone), hydrated: true, home: phone.list.id });
   const id = phone.list.id;
   const L = () => useListsStore.getState();
   const K = () => useKitsStore.getState();
@@ -191,16 +196,16 @@ function useTheApp(phone: Phone, rand: () => number, steps: number): Phone {
     () => L().reorderAisles(id, [...L().getList(id)!.categoryOrder].reverse()),
     () => L().renameList(id, pick(['Weekly shop', 'Food', 'Saturday'])!),
     () => { const k = K().createKit(pick(['Tacos', 'Pasta', 'Tacos'])); K().addKitItem(k, pick(NAMES)!, 'en', undefined, 3); },
-    () => { const k = liveKit(); if (k) K().addKitItem(k.id, pick(NAMES)!); },
-    () => { const k = liveKit(); if (k) K().renameKit(k.id, pick(['Tacos', 'Curry'])!); },
-    () => { const k = liveKit(); if (k && rand() < 0.4) K().deleteKit(k.id); },
-    () => { const k = liveKit(); const it = k && pick(k.items); if (k && it) K().deleteKitItem(k.id, it.id); },
-    () => { const k = liveKit(); const it = k && pick(k.items); if (k && it) K().setKitItemQuantity(k.id, it.id, 7); },
+    () => { const k = liveKit(); if (k) K().addKitItem(kitKey(k), pick(NAMES)!); },
+    () => { const k = liveKit(); if (k) K().renameKit(kitKey(k), pick(['Tacos', 'Curry'])!); },
+    () => { const k = liveKit(); if (k && rand() < 0.4) K().deleteKit(kitKey(k)); },
+    () => { const k = liveKit(); const it = k && pick(k.items); if (k && it) K().deleteKitItem(kitKey(k), it.id); },
+    () => { const k = liveKit(); const it = k && pick(k.items); if (k && it) K().setKitItemQuantity(kitKey(k), it.id, 7); },
     () => { const k = liveKit(); if (k) L().addKitItems(id, k.items.filter((it) => it.deletedAt == null)); },
-    () => { const k = liveKit(); if (k && rand() < 0.3) K().duplicateKit(k.id); },
+    () => { const k = liveKit(); if (k && rand() < 0.3) K().duplicateKit(kitKey(k)); },
   ];
   for (let i = 0; i < steps; i++) pick(acts)!();
-  return { list: L().getList(id)!, kits: K().kits };
+  return { list: L().getList(id)!, kits: off(K().kits) };
 }
 
 /** Drop the fields older versions never wrote. */
@@ -225,7 +230,7 @@ describe('whatever a real phone sends arrives unchanged', () => {
         kits: mergeKits(mine.kits, json(sent.kits)),
       };
       const { after } = exchange(sent, mine);
-      expect({ seed, ...json(after) }).toEqual({ seed, ...json(expected) });
+      expect({ seed, ...json(after), kits: byId(after.kits) }).toEqual({ seed, ...json(expected), kits: byId(expected.kits) });
     }
   });
 
@@ -372,11 +377,11 @@ describe('real households are never too big', () => {
 });
 
 describe('what this phone sends does not change', () => {
-  test('its whole list and all its kits, as stored, live and then deposited', () => {
+  test('its whole list and the kits on it, as stored, live and then deposited', () => {
     const phone = useTheApp({ list: sharedList(), kits: [] }, rng(7), 40);
     const events = framesFrom(phone);
     const messages = events.map((e) => [e.kind, JSON.parse(open(SECRET, e.content) as string)]);
-    const kits = { _sync: 'kits', kits: json(phone.kits) };
+    const kits = { _sync: 'kits', v: KITS_VERSION, kits: json(phone.kits) };
     expect(messages).toEqual([
       [LIVE_KIND, json(phone.list)],
       [STORED_KIND, json(phone.list)],

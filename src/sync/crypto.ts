@@ -72,3 +72,9 @@ export function open(secret: string, sealed: string): string | null {
 export function authorSeed(secret: string, deviceSalt: string): Uint8Array {
   return nacl.hash(decodeUTF8(`author\n${secret}\n${deviceSalt}`)).slice(0, 32);
 }
+
+/** A new id for something on a shared list, worked out from the list's key and
+ *  the old id: every phone on the list gets the same one, whoever asks first. */
+export function newIdFor(secret: string, id: string): string {
+  return `k-${encodeBase64(nacl.hash(decodeUTF8(`new id\n${secret}\n${id}`)).slice(0, 12))}`;
+}

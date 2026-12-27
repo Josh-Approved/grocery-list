@@ -116,8 +116,8 @@ function item(id: string, updatedAt = 1000) {
     updatedAt,
   };
 }
-function kit(id: string): Kit {
-  return { id, name: id, nameUpdatedAt: 1000, items: [], createdAt: 1000, updatedAt: 1000 };
+function kit(id: string, place = 'a-local'): Kit {
+  return { id, place, name: id, nameUpdatedAt: 1000, items: [], createdAt: 1000, updatedAt: 1000 };
 }
 
 // ---------------------------------------------------------------------------
@@ -427,7 +427,7 @@ describe('DropBoxTransport replaceable deposits (kind 30078)', () => {
         sig: '',
       },
     ]);
-    expect(onMessage).toHaveBeenCalledWith('theirs', at * 1000);
+    expect(onMessage).toHaveBeenCalledWith('theirs', at * 1000, expect.any(String));
     tr.close();
   });
 
@@ -447,7 +447,7 @@ describe('DropBoxTransport replaceable deposits (kind 30078)', () => {
         sig: '',
       },
     ]);
-    expect(onMessage).toHaveBeenCalledWith('hello-ct', expect.any(Number));
+    expect(onMessage).toHaveBeenCalledWith('hello-ct', expect.any(Number), expect.any(String));
     tr.close();
   });
 });

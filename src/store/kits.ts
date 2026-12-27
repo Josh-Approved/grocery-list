@@ -5,8 +5,11 @@
  * runs fire-and-forget. Deletes are soft (kit.deletedAt / item.deletedAt) so the
  * kit collection converges across devices instead of resurrecting a delete.
  *
- * Kits sync over the shared-list channels (see sync/index.ts): `mergeRemoteKits`
- * is the entry point the sync engine calls when a peer broadcasts its kits.
+ * A kit lives in one place (data/kit.ts, kitPlaces.ts), and the same kit id in
+ * two places is two kits. So every action here takes a kit's KEY (kitKey), not
+ * its id. Kits sync over the shared-list channels (sync/index.ts):
+ * `mergeRemoteKits` takes what arrived on one list, and can only touch the kits
+ * on that list.
  */
 
 import { create } from 'zustand';
@@ -15,6 +18,7 @@ import {
   type KitItem,
   clampKitItem,
   findActiveKitItemByName,
+  kitKey,
   latestKitStamp,
   makeKit,
   makeKitItem,
@@ -24,14 +28,25 @@ import {
 import { normalizeItemName } from '../data/list';
 import type { Category } from '../data/categories';
 import { makeId } from '../lib/id';
-import { importedName, originalName } from '../lib/importName';
+import { importedName } from '../lib/importName';
+import { newIdFor } from '../sync/crypto';
 import { mergeKits } from '../sync/mergeKits';
-import { usableKit } from '../sync/validate';
+import { usableKit, usableList } from '../sync/validate';
 import {
   now as clockNow,
   observe as observeClock,
 } from '../sync/clock';
-import { loadAllKits, saveKit } from './db';
+import {
+  getSyncMeta,
+  loadAllKits,
+  loadAllLists,
+  META_KITS_HOME,
+  removeKitRow,
+  saveKit,
+  saveKits,
+} from './db';
+import { JUST_YOU, followKit, placeOf, sameKitKey, settleKits, sharedListsOf, sharedSecret } from './kitPlaces';
+import { useListsStore } from './lists';
 import { containListeners, readSaved } from './safety';
 import { logEvent } from '../feedback/log';
 import { QA_MODE } from '../qa/qaMode';
@@ -40,46 +55,57 @@ import { qaKits } from '../qa/fixtures';
 interface KitsState {
   kits: Kit[];
   hydrated: boolean;
+  /** The one shared list this phone's kits went to on update day, or ''. New
+   *  kits start there, for as long as it is the only shared list. */
+  home: string;
 
   hydrate: () => Promise<void>;
 
+  /** Returns the new kit's key. It is just this person's, unless `home` says
+   *  otherwise. */
   createKit: (name?: string) => string;
-  getKit: (id: string) => Kit | undefined;
-  renameKit: (id: string, name: string) => void;
-  duplicateKit: (id: string) => string | null;
-  /** Soft-delete (tombstone) a kit so the delete converges across devices. */
-  deleteKit: (id: string) => void;
+  getKit: (key: string) => Kit | undefined;
+  renameKit: (key: string, name: string) => void;
+  /** Returns the copy's key. A copy never goes to more people than the kit. */
+  duplicateKit: (key: string) => string | null;
+  /** Soft-delete (tombstone) a kit so the delete converges across devices.
+   *  Everyone on its list loses it; copies on other lists stay. */
+  deleteKit: (key: string) => void;
+  /** Move a kit to a shared list (by its local id) or to JUST_YOU: a new kit
+   *  there, and the old one is taken off. Returns the key of the kit there. */
+  moveKit: (key: string, place: string) => string | null;
   /** Additive import (canon Layer 3). A kit that is already here, same name and
    *  same items, is counted and not added again. Any other arrives as a new
-   *  kit, marked "(imported)" if its name is taken. Existing kits are never
-   *  touched, and a deleted kit doesn't stop its copy from coming back. */
+   *  kit that is just this person's, marked "(imported)" if its name is taken.
+   *  Existing kits are never touched, and a deleted kit doesn't stop its copy
+   *  from coming back. */
   importKits: (incoming: Kit[]) => { added: number; alreadyHere: number };
 
   /** Add an ingredient to a kit. If an active item with the same name exists,
    *  bump its quantity instead of stacking a duplicate row (mirrors lists). */
   addKitItem: (
-    kitId: string,
+    key: string,
     name: string,
     locale?: string,
     category?: Category,
     quantity?: number
   ) => void;
-  setKitItemQuantity: (kitId: string, itemId: string, qty: number) => void;
-  setKitItemName: (kitId: string, itemId: string, name: string) => void;
+  setKitItemQuantity: (key: string, itemId: string, qty: number) => void;
+  setKitItemName: (key: string, itemId: string, name: string) => void;
   recategorizeKitItem: (
-    kitId: string,
+    key: string,
     itemId: string,
     category: Category
   ) => void;
   /** Soft-delete (tombstone) an ingredient. */
-  deleteKitItem: (kitId: string, itemId: string) => void;
+  deleteKitItem: (key: string, itemId: string) => void;
   /** Undo primitive: write the given item snapshots back verbatim (clears a
    *  tombstone). Used by ingredient-delete undo. */
-  restoreKitItems: (kitId: string, items: KitItem[]) => void;
+  restoreKitItems: (key: string, items: KitItem[]) => void;
 
-  /** Merge an incoming remote kit collection (a peer's broadcast). Conflict-
-   *  free per mergeKits. */
-  mergeRemoteKits: (remote: Kit[]) => void;
+  /** Merge the kits that arrived on one shared list into the ones this phone
+   *  has on that list, and no others. Conflict-free per mergeKits. */
+  mergeRemoteKits: (listId: string, remote: Kit[]) => void;
 
   /** Durably write all current kits, AWAITED (background-flush, like lists). */
   flushPending: () => Promise<void>;
@@ -88,6 +114,14 @@ interface KitsState {
 function persist(kit: Kit): void {
   saveKit(kit).catch((err) =>
     console.warn('grocery-list: failed to persist kit', err)
+  );
+}
+
+/** Saved in one step, so that a move is never half done. */
+function persistTogether(kits: Kit[]): void {
+  if (kits.length === 1) return persist(kits[0]);
+  saveKits(kits).catch((err) =>
+    console.warn('grocery-list: failed to persist kits', err)
   );
 }
 
@@ -100,31 +134,90 @@ function editDate(last: number): number {
   return Math.max(clockNow(), last + 1);
 }
 
-/** Equal for two kits a person would call the same: the same name, leaving out
- *  any "(imported)", and the same items, in any order. */
-function sameKitKey(kit: Kit): string {
-  const items = visibleKitItems(kit).map((it) =>
-    JSON.stringify([
-      normalizeItemName(it.name),
-      clampKitItem(it.quantity),
-      it.category.trim(),
-    ])
-  );
-  return JSON.stringify([
-    normalizeItemName(originalName(kit.name)),
-    ...items.sort(),
-  ]);
+/** Whether two copies hold the same, whatever order their fields are in. */
+function sameRecord(a: Kit, b: Kit | undefined): boolean {
+  const text = (k: Kit) => JSON.stringify(Object.entries(k).filter(([, v]) => v !== undefined).sort(([x], [y]) => (x < y ? -1 : 1)));
+  return b !== undefined && text(a) === text(b);
 }
+
+const lists = () => useListsStore.getState().lists;
 
 export const useKitsStore = create<KitsState>()((set, get, api) => {
   containListeners('kits', api);
 
-  /** Map one kit by id through `fn`, bump its updatedAt, persist. */
-  function mutate(id: string, fn: (k: Kit) => Kit): void {
+  /** Before a kit changes: kits of a list deleted since the last launch come
+   *  home, all but the one at hand, which keeps its key until then. No lists at
+   *  all may also mean they couldn't be read, so that waits too. */
+  function settle(key: string): void {
+    if (!useListsStore.getState().hydrated || lists().length === 0) return;
+    const { kits, saved, gone } = settleKits(get().kits, lists(), (k) => kitKey(k) === key);
+    if (gone.length === 0) return;
+    set({ kits });
+    // Saved where they are now before their old rows go: stopped in between,
+    // the next launch finds both and does this again.
+    (saved.length > 0 ? saveKits(saved) : Promise.resolve())
+      .then(() => Promise.all(gone.map((k) => removeKitRow(k.place!, k.id))))
+      .catch((err) => console.warn('grocery-list: failed to settle kits', err));
+  }
+
+  /** Swap in changed kits (by key) and add the new ones first. */
+  function put(changed: Kit[]): void {
+    if (changed.length === 0) return;
+    const byKey = new Map(changed.map((k) => [kitKey(k), k]));
+    set((s) => {
+      const kept = s.kits.map((k) => {
+        const next = byKey.get(kitKey(k));
+        byKey.delete(kitKey(k));
+        return next ?? k;
+      });
+      return { kits: [...byKey.values(), ...kept] };
+    });
+  }
+
+  /**
+   * Take a kit off its place: it is deleted there, for everyone on that list.
+   *
+   * A phone on 1.0.15 or earlier has one pile of kits, so if it is on two of
+   * this person's lists it would delete the other list's copy too. That copy
+   * therefore goes on under a new id first. The id is worked out from the list
+   * and the old one, so two phones doing this at once arrive at the same kit.
+   */
+  function takeOff(kit: Kit): Kit[] {
+    const changed: Kit[] = [];
+    const place = placeOf(kit, lists());
+    if (place !== JUST_YOU) {
+      for (const list of sharedListsOf(lists())) {
+        if (list.id === place) continue;
+        const twin = get().kits.find(
+          (k) => k.place === list.id && k.id === kit.id && k.deletedAt == null
+        );
+        if (twin) changed.push(...reissue(twin, sharedSecret(list)!));
+      }
+    }
+    const at = clockNow();
+    changed.push({ ...kit, deletedAt: at, updatedAt: editDate(kit.updatedAt) });
+    return changed;
+  }
+
+  function reissue(kit: Kit, secret: string): Kit[] {
+    const taken = new Set(get().kits.filter((k) => k.place === kit.place).map((k) => k.id));
+    let id = newIdFor(secret, kit.id);
+    while (taken.has(id)) id = newIdFor(secret, id);
+    const at = clockNow();
+    const { nowId: _nowId, ...rest } = kit;
+    return [
+      { ...rest, id },
+      { ...kit, nowId: id, deletedAt: at, updatedAt: editDate(kit.updatedAt) },
+    ];
+  }
+
+  /** Map one kit by key through `fn`, bump its updatedAt, persist. */
+  function mutate(key: string, fn: (k: Kit) => Kit): void {
+    settle(key);
     let updated: Kit | undefined;
     set((s) => ({
       kits: s.kits.map((k) => {
-        if (k.id !== id) return k;
+        if (kitKey(k) !== key) return k;
         updated = { ...fn(k), updatedAt: editDate(k.updatedAt) };
         return updated;
       }),
@@ -134,11 +227,11 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
 
   /** Map one item within a kit, stamping item + kit updatedAt. */
   function mutateItem(
-    kitId: string,
+    key: string,
     itemId: string,
     fn: (it: KitItem) => KitItem
   ): void {
-    mutate(kitId, (k) => ({
+    mutate(key, (k) => ({
       ...k,
       items: k.items.map((it) =>
         it.id === itemId ? { ...fn(it), updatedAt: editDate(it.updatedAt) } : it
@@ -146,20 +239,41 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
     }));
   }
 
+  function startPlace(): string {
+    const shared = sharedListsOf(lists());
+    const { home } = get();
+    return shared.length === 1 && shared[0].id === home ? home : JUST_YOU;
+  }
+
   return {
     kits: [],
     hydrated: false,
+    home: JUST_YOU,
 
     hydrate: async () => {
       try {
-        const saved = await loadAllKits();
-        const { records: kits, changed } = readSaved('kits', saved, usableKit);
+        // Read here rather than from the lists store, which may still be busy:
+        // which lists are shared decides where the kits go.
+        const rawLists = await loadAllLists();
+        const { records: savedLists } = readSaved('kits', rawLists, usableList);
+        const shared = sharedListsOf(savedLists).map((l) => l.id);
+        const saved = await loadAllKits(shared);
+        const home = (await getSyncMeta(META_KITS_HOME).catch(() => null)) ?? JUST_YOU;
+        const { records, changed: repaired } = readSaved('kits', saved, usableKit);
+        const { kits, saved: settled, gone } = settleKits(
+          records,
+          savedLists,
+          // The list is still there, it just can't be read.
+          (k) => rawLists.length > savedLists.length && !savedLists.some((l) => l.id === k.place)
+        );
         if (QA_MODE && kits.length === 0) {
           set({ kits: qaKits(), hydrated: true });
           return;
         }
-        set({ kits, hydrated: true });
-        for (const k of changed) persist(k);
+        set({ kits, home, hydrated: true });
+        for (const k of repaired) if (!gone.includes(k)) persist(k);
+        if (settled.length > 0) await saveKits(settled);
+        await Promise.all(gone.map((k) => removeKitRow(k.place!, k.id)));
       } catch (err) {
         console.warn('grocery-list: failed to load kits from disk', err);
         set({ hydrated: true });
@@ -167,30 +281,34 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
     },
 
     createKit: (name) => {
-      const kit = makeKit(name);
-      set((s) => ({ kits: [kit, ...s.kits] }));
+      const place = startPlace();
+      const kit: Kit = { ...makeKit(name), ...(place ? { place } : {}) };
+      put([kit]);
       persist(kit);
-      return kit.id;
+      return kitKey(kit);
     },
 
-    getKit: (id) => get().kits.find((k) => k.id === id),
+    getKit: (key) => get().kits.find((k) => kitKey(k) === key),
 
-    renameKit: (id, name) => {
+    renameKit: (key, name) => {
       const trimmed = name.trim();
       if (!trimmed) return;
-      mutate(id, (k) => ({
+      mutate(key, (k) => ({
         ...k,
         name: trimmed,
         nameUpdatedAt: editDate(k.nameUpdatedAt ?? k.createdAt),
       }));
     },
 
-    duplicateKit: (id) => {
-      const original = get().kits.find((k) => k.id === id);
+    duplicateKit: (key) => {
+      const original = get().getKit(key);
       if (!original) return null;
       const now = clockNow();
+      const { place: _place, nowId: _nowId, ...rest } = original;
+      const start = startPlace();
       const dup: Kit = {
-        ...original,
+        ...rest,
+        ...(start && placeOf(original, lists()) === start ? { place: start } : {}),
         id: makeId('k'),
         name: `${original.name} (copy)`,
         nameUpdatedAt: now,
@@ -201,13 +319,46 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
         updatedAt: now,
         deletedAt: undefined,
       };
-      set((s) => ({ kits: [dup, ...s.kits] }));
+      put([dup]);
       persist(dup);
-      return dup.id;
+      return kitKey(dup);
     },
 
-    deleteKit: (id) => {
-      mutate(id, (k) => ({ ...k, deletedAt: clockNow() }));
+    deleteKit: (key) => {
+      settle(key);
+      const kit = get().getKit(key);
+      if (!kit || kit.deletedAt != null) return;
+      const changed = takeOff(kit);
+      put(changed);
+      persistTogether(changed);
+    },
+
+    moveKit: (key, target) => {
+      settle(key);
+      const kit = get().getKit(key);
+      if (!kit || kit.deletedAt != null) return null;
+      const place = placeOf({ place: target }, lists());
+      if (place !== target) return null; // that list has just gone
+      if (placeOf(kit, lists()) === place) return key;
+      // The same kit is there already, from update day or an older phone: one
+      // is enough.
+      const twin = visibleKits(get().kits).find(
+        (k) => placeOf(k, lists()) === place && sameKitKey(k) === sameKitKey(kit)
+      );
+      const now = clockNow();
+      const { place: _place, nowId: _nowId, ...rest } = kit;
+      const moved: Kit = twin ?? {
+        ...rest,
+        ...(place ? { place } : {}),
+        id: makeId('k'),
+        items: visibleKitItems(kit),
+        createdAt: now,
+        updatedAt: now,
+      };
+      const changed = [...(twin ? [] : [moved]), ...takeOff(kit)];
+      put(changed);
+      persistTogether(changed);
+      return followKit(get().kits, kitKey(moved));
     },
 
     importKits: (incoming) => {
@@ -225,6 +376,7 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
         taken.add(normalizeItemName(name));
         added.push({
           ...kit,
+          place: undefined,
           // Ids are made here and never taken from the caller: saving replaces
           // by id, so a reused one would overwrite a kit.
           id: makeId('k'),
@@ -237,55 +389,55 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
       }
       const alreadyHere = incoming.length - added.length;
       logEvent('kits', 'imported', { added: added.length, alreadyHere });
+      put(added);
       for (const kit of added) persist(kit);
-      if (added.length > 0) set((s) => ({ kits: [...added, ...s.kits] }));
       return { added: added.length, alreadyHere };
     },
 
-    addKitItem: (kitId, name, locale = 'en', category, quantity) => {
+    addKitItem: (key, name, locale = 'en', category, quantity) => {
       const trimmed = name.trim();
       if (!trimmed) return;
-      const kit = get().kits.find((k) => k.id === kitId);
+      const kit = get().getKit(key);
       if (!kit) return;
       const existing = findActiveKitItemByName(kit, trimmed);
       if (existing) {
-        mutateItem(kitId, existing.id, (it) => ({
+        mutateItem(key, existing.id, (it) => ({
           ...it,
           quantity: clampKitItem(it.quantity + 1),
         }));
         return;
       }
-      mutate(kitId, (k) => ({
+      mutate(key, (k) => ({
         ...k,
         items: [...k.items, makeKitItem(trimmed, locale, category, quantity)],
       }));
     },
 
-    setKitItemQuantity: (kitId, itemId, qty) => {
-      mutateItem(kitId, itemId, (it) => ({
+    setKitItemQuantity: (key, itemId, qty) => {
+      mutateItem(key, itemId, (it) => ({
         ...it,
         quantity: clampKitItem(qty),
       }));
     },
 
-    setKitItemName: (kitId, itemId, name) => {
+    setKitItemName: (key, itemId, name) => {
       const trimmed = name.trim();
       if (!trimmed) return;
-      mutateItem(kitId, itemId, (it) => ({ ...it, name: trimmed }));
+      mutateItem(key, itemId, (it) => ({ ...it, name: trimmed }));
     },
 
-    recategorizeKitItem: (kitId, itemId, category) => {
-      mutateItem(kitId, itemId, (it) => ({ ...it, category }));
+    recategorizeKitItem: (key, itemId, category) => {
+      mutateItem(key, itemId, (it) => ({ ...it, category }));
     },
 
-    deleteKitItem: (kitId, itemId) => {
-      mutateItem(kitId, itemId, (it) => ({ ...it, deletedAt: clockNow() }));
+    deleteKitItem: (key, itemId) => {
+      mutateItem(key, itemId, (it) => ({ ...it, deletedAt: clockNow() }));
     },
 
-    restoreKitItems: (kitId, items) => {
+    restoreKitItems: (key, items) => {
       if (items.length === 0) return;
       const byId = new Map(items.map((it) => [it.id, it]));
-      mutate(kitId, (k) => ({
+      mutate(key, (k) => ({
         ...k,
         items: k.items.map((it) =>
           byId.has(it.id)
@@ -299,16 +451,20 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
       }));
     },
 
-    mergeRemoteKits: (remote) => {
-      if (remote.length === 0) return;
+    mergeRemoteKits: (listId, remote) => {
+      if (remote.length === 0 || placeOf({ place: listId }, lists()) !== listId || !listId) return;
       // Advance our clock past every timestamp in the incoming copy, so our next
       // local edit out-clocks the peer's — last-action-in-causal-order wins.
       let newest = 0;
       for (const kit of remote) newest = Math.max(newest, latestKitStamp(kit));
       observeClock(newest);
-      const merged = mergeKits(get().kits, remote);
-      set({ kits: merged });
-      for (const k of merged) persist(k);
+      const mine = get().kits.filter((k) => k.place === listId);
+      const before = new Map(mine.map((k) => [k.id, k]));
+      const merged = mergeKits(mine, remote).map((k) => ({ ...k, place: listId }));
+      // A copy with nothing new must not cost a save and a redraw.
+      const changed = merged.filter((k) => !sameRecord(k, before.get(k.id)));
+      put(changed);
+      for (const k of changed) persist(k);
     },
 
     flushPending: async () => {

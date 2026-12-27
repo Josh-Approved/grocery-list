@@ -9,11 +9,12 @@
  *
  * UI-agnostic and pure. The shape is CRDT-ready, exactly like data/list.ts:
  * every kit AND every kit item carries `updatedAt` + a soft-delete `deletedAt`
- * tombstone, so the whole kit collection merges across devices as a record set
- * (mergeKits → mergeRecordSet) with tombstones — never file-level last-write-
- * wins. Kits ride the shared-list sync channels (see sync/index.ts), so anyone
- * you share a list with converges on the same kits; a solo user's kits stay
- * local.
+ * tombstone, so a place's kits merge across devices as a record set (mergeKits
+ * → mergeRecordSet) with tombstones — never file-level last-write-wins.
+ *
+ * A kit lives in ONE PLACE: one shared list, or just this person. Everyone on
+ * that list has it, over the list's own sync channel (sync/index.ts), and a
+ * kit that is just yours never leaves the phone. It can be used on any list.
  */
 
 import { makeId } from '../lib/id';
@@ -55,6 +56,19 @@ export interface Kit {
    *  deleted kit stays present with this set so the delete converges instead of
    *  the kit being re-adopted from a paired device. */
   deletedAt?: number;
+  /** Where the kit lives: the local id of a shared list, absent for a kit that
+   *  is just this person's. This phone's own note: it is never sent, and never
+   *  taken from a copy that arrives. A list that isn't shared here (any more)
+   *  counts as just this person: see placeOf. */
+  place?: string;
+  /** On a deleted kit that lives on under a new id: that id. */
+  nowId?: string;
+}
+
+/** Which kit, among all this phone has: one id can be in two places. */
+export function kitKey(kit: Pick<Kit, 'id' | 'place'>): string {
+  if (kit.place) return `${kit.place}/${kit.id}`;
+  return kit.id.includes('/') ? `/${kit.id}` : kit.id;
 }
 
 // ---------------------------------------------------------------------------

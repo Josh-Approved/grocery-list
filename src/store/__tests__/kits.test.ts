@@ -21,10 +21,12 @@ jest.mock('../db', () => ({
   setSyncMeta: jest.fn(async () => {}),
   loadAllKits: jest.fn(async () => []),
   saveKit: jest.fn(async () => {}),
+  saveKits: jest.fn(async () => {}),
 }));
 
 import { useListsStore } from '../lists';
 import { useKitsStore } from '../kits';
+import { newSecret } from '../../sync/crypto';
 
 const liveItems = (listId: string) =>
   useListsStore
@@ -134,7 +136,8 @@ describe('kits.addKitItem — building a kit', () => {
     const kitId = useKitsStore.getState().createKit('Taco night');
     useKitsStore.getState().addKitItem(kitId, 'Taco shells');
 
-    useKitsStore.getState().mergeRemoteKits([
+    const listId = useListsStore.getState().joinShared(newSecret())!;
+    useKitsStore.getState().mergeRemoteKits(listId, [
       {
         id: 'remote-kit',
         name: 'Pasta night',

@@ -35,7 +35,13 @@
  */
 
 import { normalizeItemName, type GroceryItem, type GroceryList } from '../data/list';
+import { mergeExtra } from './mergeExtra';
 import { mergeRecordSet } from './mergeRecordSet';
+
+/** Fields with a rule of their own in mergeList. */
+const KNOWN = [
+  'id', 'name', 'nameUpdatedAt', 'categoryOrder', 'shareIdentity', 'items', 'createdAt', 'updatedAt',
+];
 
 /** The clock the *name* merges by. Legacy lists persisted before `nameUpdatedAt`
  *  existed fall back to `createdAt` (the name was set at creation). A joined
@@ -206,6 +212,11 @@ export function mergeList(
     // Stryker disable next-line EqualityOperator: equivalent mutant, `nc > 0` is guard-shadowed by the `nc !== 0` test, and `local.name >= remote.name` → `>` differs only when the tied names are identical, where both picks yield the same name
     nc !== 0 ? (nc > 0 ? local : remote) : local.name >= remote.name ? local : remote;
   return {
+    ...mergeExtra(
+      { record: local, clock: local.updatedAt },
+      { record: remote, clock: remote.updatedAt },
+      KNOWN
+    ),
     id: local.id, // keep the local id — devices have independent local ids
     name: nameHead.name,
     nameUpdatedAt: Math.max(nameClock(local), nameClock(remote)),

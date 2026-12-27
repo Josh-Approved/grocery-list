@@ -17,7 +17,7 @@
  * hours or days later receives what its partner left without the partner
  * being online. Before this, state rode an ephemeral event and a shared list
  * only synced while BOTH apps were open at the same moment. The slots: `list`
- * (this list's full state) and `kits` (the kit collection). The hello is the
+ * (this list's full state) and `kits` (the kits on this list). The hello is the
  * only message that is never deposited — it means "I am here now" and must
  * never occupy a slot.
  *
@@ -47,12 +47,13 @@
 
 import { useListsStore } from '../store/lists';
 import { useKitsStore } from '../store/kits';
+import { sharedSecret } from '../store/kitPlaces';
 import { errorKind } from '../store/safety';
 import type { GroceryList } from '../data/list';
 import { authorSeed, channelId, seal, open } from './crypto';
 import { logEvent, logWarn } from '../feedback/log';
-import { canSyncWith } from './share';
 import { DropBoxTransport } from './transport';
+import { forgetPhones, KITS_VERSION, loadPhones, noteHeard } from './phones';
 import { receivedKits, receivedList } from './validate';
 import {
   markConnected,
@@ -85,7 +86,7 @@ export interface EngineTransport {
 
 type TransportFactory = (
   channel: string,
-  onMessage: (ciphertext: string, at?: number) => void,
+  onMessage: (ciphertext: string, at?: number, from?: string) => void,
   onReconnect: () => void,
   onStatus: (openRelays: number) => void,
   onPublishResult?: (delivered: boolean, reason: string) => void,
@@ -116,6 +117,8 @@ export function __setTransportFactory(factory: TransportFactory): () => void {
 interface Channel {
   transport: EngineTransport;
   lastSent: string;
+  /** The kits message this list last got, to tell whether there is news. */
+  lastKits: string;
   timer: ReturnType<typeof setTimeout> | null;
   lastHelloAt: number;
 }
@@ -124,25 +127,23 @@ const channels = new Map<string, Channel>();
 let unsub: (() => void) | null = null;
 
 // --- Kits ride the same channels as a separate control message ----------------
-// Kits are a global collection (not owned by one list), so they can't live in a
-// per-list payload. Instead the whole kit collection is broadcast on EVERY open
-// channel as `{_sync:'kits', kits:[…]}`. A device that shares any list with you
-// therefore converges on the same kits; a solo user (no channels) keeps kits
-// purely local. Wire-compatible: a state message is a bare GroceryList (no
-// `_sync`), and old app versions ignore anything carrying `_sync`.
+// A kit lives on one shared list or is just this person's (data/kit.ts). Each
+// list's channel carries that list's kits, deleted ones included, and no
+// others: `{_sync:'kits', v, kits:[…]}`. A kit that is just yours is on no
+// channel. It goes out even when there are none, because it replaces what this
+// phone left in the drop box before, which up to 1.0.15 was every kit it had.
+// Wire-compatible: 1.0.15 reads `kits` and ignores `v`, which is how a phone
+// that has updated is told from one that hasn't (phones.ts).
 let unsubKits: (() => void) | null = null;
 let kitsTimer: ReturnType<typeof setTimeout> | null = null;
-// Stryker disable next-line StringLiteral: equivalent mutant, the sentinel is only ever compared against a serialized kits payload, which can never equal it
-let lastKitsPayload = '';
 
-function kitsPayload(): string {
-  return JSON.stringify({ _sync: 'kits', kits: useKitsStore.getState().kits });
-}
-
-/** The list's key, if it has one that can work. */
-function sharedSecret(l: GroceryList): string | undefined {
-  const secret = l.shareIdentity?.secret;
-  return canSyncWith(secret) ? secret : undefined;
+function kitsPayload(secret: string): string {
+  const list = useListsStore.getState().lists.find((l) => sharedSecret(l) === secret);
+  const kits = useKitsStore
+    .getState()
+    .kits.filter((k) => list !== undefined && k.place === list.id)
+    .map(({ place: _place, ...kit }) => kit);
+  return JSON.stringify({ _sync: 'kits', v: KITS_VERSION, kits });
 }
 
 /** Do one step of sync work so that a failure stays inside it. Every way in
@@ -174,7 +175,7 @@ function ensureChannel(secret: string, deviceSalt: string): Channel {
   if (ch) return ch;
   const transport = makeTransport(
     channelId(secret),
-    (ct, at) => contained('reading a message', () => receive(secret, ct, at)),
+    (ct, at, from) => contained('reading a message', () => receive(secret, ct, at, from)),
     () => onReconnect(secret),
     (openRelays) => {
       logEvent('sync', openRelays > 0 ? 'connected' : 'offline', {
@@ -198,7 +199,7 @@ function ensureChannel(secret: string, deviceSalt: string): Channel {
     authorSeed(secret, deviceSalt)
   );
   // Stryker disable next-line StringLiteral: equivalent mutant, lastSent exists only to be compared against a serialized list payload, which can never equal the sentinel
-  ch = { transport, lastSent: '', timer: null, lastHelloAt: 0 };
+  ch = { transport, lastSent: '', lastKits: '', timer: null, lastHelloAt: 0 };
   channels.set(secret, ch);
   transport.start();
   return ch;
@@ -208,7 +209,7 @@ function ensureChannel(secret: string, deviceSalt: string): Channel {
  *  state copy (→ merge it). `at` is when the peer published it — for a slot
  *  replayed from the drop box that can be days ago, and that is what "last
  *  heard from the other phone" must say. */
-function receive(secret: string, ct: string, at?: number): void {
+function receive(secret: string, ct: string, at?: number, from?: string): void {
   const heardAt = at ?? Date.now();
   const json = open(secret, ct);
   if (!json) {
@@ -236,12 +237,14 @@ function receive(secret: string, ct: string, at?: number): void {
       return;
     }
     if (sync === 'kits') {
-      const sent = (obj as { kits?: unknown }).kits;
+      const { kits: sent, v } = obj as { kits?: unknown; v?: unknown };
       const kits = receivedKits(sent);
       if (kits !== sent) logUnusable(secret, 'kits');
       if (kits) {
-        useKitsStore.getState().mergeRemoteKits(kits);
+        const list = useListsStore.getState().lists.find((l) => sharedSecret(l) === secret);
+        if (list) useKitsStore.getState().mergeRemoteKits(list.id, kits);
         markReceived(secret, heardAt);
+        if (from) noteHeard(channelId(secret), from, heardAt, v === undefined);
       }
       return;
     }
@@ -321,31 +324,32 @@ function forcePublish(secret: string): void {
   markSent(secret, Date.now());
 }
 
-/** Publish the full kit collection immediately on ONE channel — used to answer
- *  a peer's hello (its kit copy may be empty/stale even if ours is unchanged). */
+/** Send one list's kits now, news or not — used to answer a peer's hello (its
+ *  kit copy may be empty/stale even if ours is unchanged) and on every
+ *  (re)connect, so the drop box never keeps an older copy than this phone's. */
 function forcePublishKitsOn(secret: string): void {
   const ch = channels.get(secret);
   if (!ch) return;
-  sendBoth(ch, seal(secret, kitsPayload()), 'kits');
+  ch.lastKits = kitsPayload(secret);
+  sendBoth(ch, seal(secret, ch.lastKits), 'kits');
   markSent(secret, Date.now());
 }
 
-/** Broadcast the current kit collection on every open channel, now. */
-function publishKitsNow(): void {
-  const payload = kitsPayload();
-  lastKitsPayload = payload;
+const hasKitNews = (secret: string, ch: Channel): boolean => kitsPayload(secret) !== ch.lastKits;
+
+/** Send every list's kits now: the lists with news, or all of them. */
+function publishKitsNow(all: boolean): void {
   for (const [secret, ch] of channels) {
     contained('sending kits', () => {
-      sendBoth(ch, seal(secret, payload), 'kits');
-      markSent(secret, Date.now());
+      if (all || hasKitNews(secret, ch)) forcePublishKitsOn(secret);
     });
   }
 }
 
-/** Debounced kit broadcast — called when the local kit collection changes.
- *  Skips a no-op (same serialized collection as last sent). */
+/** Debounced — called when this phone's kits change. Skips a no-op (every list
+ *  already got what it has now). */
 function scheduleKitsPublish(): void {
-  if (kitsPayload() === lastKitsPayload) return;
+  if (![...channels].some(([secret, ch]) => hasKitNews(secret, ch))) return;
   // Braced on purpose: the ConditionalExpression suppression below is line-and-mutator
   // granular, so a bare one-liner would leave this line with no live mutant at all. The
   // block mints a BlockStatement mutant (dropping the clear leaks the old timer) that the
@@ -356,7 +360,7 @@ function scheduleKitsPublish(): void {
   }
   kitsTimer = setTimeout(() => {
     kitsTimer = null;
-    contained('sending kits', publishKitsNow);
+    publishKitsNow(false);
   }, 700);
 }
 
@@ -403,6 +407,7 @@ function reconcile(lists: GroceryList[]): void {
       channels.delete(secret);
       contained('closing a channel', () => ch.transport.close());
       dropStatus(secret);
+      forgetPhones(channelId(secret));
     }
   }
 }
@@ -410,9 +415,10 @@ function reconcile(lists: GroceryList[]): void {
 /** Start once after the store has hydrated (App.tsx). Idempotent. */
 export function startSyncEngine(): void {
   if (unsub) return;
+  void loadPhones();
   reconcile(useListsStore.getState().lists);
   unsub = useListsStore.subscribe((state) => reconcile(state.lists));
-  // Kit edits broadcast on every open channel (debounced). The initial push to
+  // A kit edit goes to the list the kit is on (debounced). The initial push to
   // already-connected peers is handled by onReconnect's forcePublishKitsOn.
   unsubKits = useKitsStore.subscribe(() => contained('sending kits', scheduleKitsPublish));
 }
@@ -438,7 +444,7 @@ export function flushSyncEngine(): void {
     clearTimeout(kitsTimer);
     kitsTimer = null;
   }
-  if (channels.size > 0) contained('sending kits', publishKitsNow);
+  publishKitsNow(true);
 }
 
 export function stopSyncEngine(): void {
@@ -455,8 +461,6 @@ export function stopSyncEngine(): void {
     clearTimeout(kitsTimer);
     kitsTimer = null;
   }
-  // Stryker disable next-line StringLiteral: equivalent mutant, the sentinel is only ever compared against a serialized kits payload, which can never equal it
-  lastKitsPayload = '';
   for (const ch of channels.values()) {
     // Braced on purpose — see scheduleKitsPublish above.
     // Stryker disable next-line ConditionalExpression: equivalent mutant, clearTimeout(null) is a no-op, so the guard cannot change behaviour

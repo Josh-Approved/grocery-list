@@ -135,6 +135,7 @@ function soloList(items: GroceryList['items'] = []): GroceryList {
 function sampleKit(): Kit {
   return {
     id: 'k1',
+    place: 'l1',
     name: 'Taco night',
     nameUpdatedAt: 1000,
     items: [],

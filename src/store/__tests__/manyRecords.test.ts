@@ -15,6 +15,7 @@ jest.mock('../db', () => ({
 
 import { useListsStore } from '../lists';
 import { useKitsStore } from '../kits';
+import { newSecret } from '../../sync/crypto';
 
 const MANY = 200_000;
 const AT = Date.now();
@@ -42,7 +43,9 @@ test('lists and kits open', async () => {
 });
 
 test('kits arrive', () => {
+  useListsStore.setState({ lists: [], hydrated: true });
+  const listId = useListsStore.getState().joinShared(newSecret())!;
   useKitsStore.setState({ kits: [], hydrated: true });
-  useKitsStore.getState().mergeRemoteKits(many);
+  useKitsStore.getState().mergeRemoteKits(listId, many);
   expect(useKitsStore.getState().kits.length).toBe(MANY);
 });
