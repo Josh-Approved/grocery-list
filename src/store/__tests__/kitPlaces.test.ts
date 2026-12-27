@@ -357,6 +357,25 @@ test('Undo for an item leaves alone what somebody else did with it since', () =>
   expect(K().getKit('A/k')!.items[0].deletedAt).toBeUndefined();
 });
 
+test('moved to a list that has the same kit: that one stays, also when somebody deleted it there just before', () => {
+  for (const id of ['k', 'other']) {
+    useKitsStore.setState({ kits: [kit('k', 'A'), kit(id, 'B', { name: 'Kit k' })], hydrated: true });
+    const theirs = sent(kit(id, 'B', { deletedAt: Date.now() - 500, updatedAt: Date.now() - 500, name: 'Kit k' }));
+    const key = K().moveKit('A/k', 'B')!;
+    expect(live('B').map(kitKey)).toEqual([key]);
+    K().mergeRemoteKits('B', [theirs]);
+    expect(live('B').map(kitKey)).toEqual([key]);
+    expect(live('A')).toEqual([]);
+  }
+});
+
+test('moved to a list that has the same kit and one that differs: it opens the same one', () => {
+  const differs = kit('k', 'B', { name: 'Kit k, changed' });
+  useKitsStore.setState({ kits: [kit('k', 'A'), differs, kit('other', 'B', { name: 'Kit k' })], hydrated: true });
+  expect(K().getKit(K().moveKit('A/k', 'B')!)!.name).toBe('Kit k');
+  expect(names('B')).toEqual(['Kit k', 'Kit k, changed']);
+});
+
 test('a kit that is moved keeps its name, items, amounts and notes', () => {
   useKitsStore.setState({ kits: [kit('k', 'A')], hydrated: true });
   K().setKitItemQuantity('A/k', 'salsa', 7);

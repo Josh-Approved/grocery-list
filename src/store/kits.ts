@@ -443,7 +443,12 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
       );
       const now = clockNow();
       const { place: _place, nowId: _nowId, ...rest } = kit;
-      const moved: Kit = twin ?? {
+      const off = takeOff(kit);
+      // The one that is there, or what it goes on as, counts as put there now:
+      // somebody else may have just deleted it.
+      const goesOnAs = off.find((k) => twin !== undefined && kitKey(k) === kitKey(twin))?.nowId;
+      const there = off.find((k) => goesOnAs !== undefined && k.place === twin?.place && k.id === goesOnAs) ?? twin;
+      const moved: Kit = there ? { ...there, updatedAt: editDate(there.updatedAt) } : {
         ...rest,
         ...(place ? { place } : {}),
         id: makeId('k'),
@@ -451,13 +456,13 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
         createdAt: now,
         updatedAt: now,
       };
-      const changed = [...(twin ? [] : [moved]), ...takeOff(kit)];
+      const changed = [moved, ...off.filter((k) => k !== there)];
       const from = placeOf(kit, lists());
       const move = from === JUST_YOU ? undefined : { from };
       if (move) set((s) => ({ held: [...s.held, move] }));
       put(changed);
       persistTogether(changed, move);
-      return followKit(get().kits, kitKey(moved));
+      return kitKey(moved);
     },
 
     importKits: (incoming) => {
