@@ -217,6 +217,20 @@ export const APP_STRINGS = {
     allPresent: "Everything in this kit is already on your list.",
     addedOne: 'Added {count} item',
     addedOther: 'Added {count} items',
+    justYou: 'Just you',
+    where: {
+      title: 'Who has this kit?',
+      body: 'You can still use it on any list.',
+      justYouHint: 'Nobody you share lists with sees it.',
+      listHint: 'Everyone on this list can use it, change it and delete it.',
+      takeOffTitle: 'Take it off {list}?',
+      takeOffBody: 'You keep {name}, and everyone else on {list} loses it.',
+      takeOff: 'Take it off',
+      moveTitle: 'Move it to {to}?',
+      moveBody: 'Everyone on {to} gets {name}, and everyone else on {list} loses it.',
+      move: 'Move it',
+      oldPhones: 'An older version of the app on {list} can pass kits to other lists, or bring back one you take off.',
+    },
   },
   // Extends the shell settings namespace (title/appearance/theme*/language*/
   // yourData/about/export/import/nothingImported/couldntExport/couldntRead).
