@@ -83,10 +83,14 @@ let changed = false;
 beforeEach(() => jest.clearAllMocks());
 afterEach(cleanup);
 
-test('a good code joins and opens the list', async () => {
-  await scan(buildShareLink(newSecret()));
-  expect(useListsStore.getState().lists).toHaveLength(2);
-  expect(navigation.replace).toHaveBeenCalledWith('ListDetail', expect.anything());
+test('a good code asks first: nothing is joined yet', async () => {
+  const secret = newSecret();
+  await scan(buildShareLink(secret));
+  expect(navigation.navigate).toHaveBeenCalledWith('JoinList', { secret });
+  expect(useListsStore.getState().lists).toHaveLength(1);
+  // The camera goes on reporting the same code; one question is enough.
+  await act(async () => mockCamera.scan!({ data: buildShareLink(secret) }));
+  expect(navigation.navigate).toHaveBeenCalledTimes(1);
 });
 
 describe.each([

@@ -208,5 +208,14 @@ const pt_BR = {
     siriDefaultList: 'Lista padrão',
     siriAskEachTime: 'Perguntar sempre',
   },
+  join: {
+    title: 'Entrar nesta lista?',
+    body: 'Todas as pessoas na lista podem ver e mudar o que você colocar nela. Suas outras listas e seus kits continuam só seus.',
+    check: 'Entre só se você souber quem enviou o link.',
+    button: 'Entrar',
+    notNow: 'Agora não',
+    waiting: 'Você entrou. A lista aparece quando você estiver conectado.',
+    quiet: 'Ainda não chegou nada. Peça a quem enviou o link para abrir a lista uma vez.',
+  },
 };
 export default pt_BR;

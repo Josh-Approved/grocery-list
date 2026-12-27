@@ -50,6 +50,7 @@ import { useAccountStore } from '../store/account';
 import {
   checkedItems,
   groupUnchecked,
+  isStandIn,
   listStats,
   visibleItems,
   type GroceryItem,
@@ -58,6 +59,7 @@ import { categoryLabel, type Category } from '../data/categories';
 import { Snackbar } from '../components/Snackbar';
 import { SwipeRow } from '../components/SwipeRow';
 import { SyncStatusBar } from '../components/SyncStatusBar';
+import { WaitingForList } from '../components/WaitingForList';
 import { useActionMenu, usePrompt, useConfirm } from '../components/Dialogs';
 import { useItemEditor } from '../components/ItemEditor';
 import AddItemsSheet from '../components/AddItemsSheet';
@@ -554,8 +556,14 @@ export default function ListDetailScreen({ route, navigation }: Props) {
         }
         ListEmptyComponent={
           <View style={s.empty}>
-            <Text style={s.emptyTitle}>{t('detail.emptyTitle')}</Text>
-            <Text style={s.emptyBody}>{t('detail.emptyBody')}</Text>
+            {list.shareIdentity && isStandIn(list) ? (
+              <WaitingForList secret={list.shareIdentity.secret} />
+            ) : (
+              <>
+                <Text style={s.emptyTitle}>{t('detail.emptyTitle')}</Text>
+                <Text style={s.emptyBody}>{t('detail.emptyBody')}</Text>
+              </>
+            )}
           </View>
         }
       />

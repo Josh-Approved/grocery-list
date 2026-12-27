@@ -206,5 +206,14 @@ const it = {
     siriDefaultList: 'Lista predefinita',
     siriAskEachTime: 'Chiedi ogni volta',
   },
+  join: {
+    title: 'Unirti a questa lista?',
+    body: 'Tutte le persone nella lista possono vedere e modificare quello che ci metti. Le altre tue liste e i tuoi kit restano tuoi.',
+    check: 'Unisciti solo se sai chi ha inviato il link.',
+    button: 'Unisciti',
+    notNow: 'Non ora',
+    waiting: 'Ci sei. La lista apparirà quando avrai la connessione.',
+    quiet: 'Non è ancora arrivato niente. Chiedi a chi ha inviato il link di aprire la lista una volta.',
+  },
 };
 export default it;

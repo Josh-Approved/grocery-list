@@ -11,7 +11,7 @@
  * effects (hydrate, live sync, background-durability flush, share-link pairing).
  */
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Alert, useColorScheme, AppState } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import { createNavigationContainerRef } from '@react-navigation/native';
@@ -38,10 +38,12 @@ import KitDetailScreen from './src/screens/KitDetailScreen';
 import ReorderAislesScreen from './src/screens/ReorderAislesScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import ShareScreen from './src/screens/ShareScreen';
+import JoinListScreen from './src/screens/JoinListScreen';
 import Credits from './src/components/Credits';
 import { startSyncEngine, stopSyncEngine, flushSyncEngine } from './src/sync';
 import { drainPendingSiriItems, startSiriListSync } from './src/siri';
 import { useShareLinkIntake } from './src/sync/shareIntake';
+import { askAbout, inviteTarget } from './src/navigation/invites';
 import { t } from './src/i18n';
 import { IOS_APP_STORE_ID, ANDROID_PACKAGE } from './src/lib/links';
 import { QA_MODE } from './src/qa/qaMode';
@@ -59,6 +61,7 @@ export type RootStackParamList = {
   ReorderAisles: { listId: string };
   Settings: undefined;
   Share: { listId: string };
+  JoinList: { secret: string };
   Acknowledgements: undefined;
 };
 
@@ -72,6 +75,9 @@ export type TabParamList = {
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const Tab = createBottomTabNavigator<TabParamList>();
 const navigationRef = createNavigationContainerRef<RootStackParamList>();
+
+/** How long the splash still covers the screen once the app is ready. */
+const SPLASH_MS = QA_MODE ? 0 : 1100;
 
 /** Store identity for the canonical review prompt. The shell owns the trigger
  *  (session count, 3/15/30 schedule, 3-per-install cap) — this app carries no
@@ -187,16 +193,25 @@ export default function App() {
   // database doesn't flash an empty "no lists yet" state on launch).
   const ready = fontsLoaded && hydrated && accountHydrated && kitsHydrated;
 
-  // Pairing via a tapped / scanned share link: join the shared list, open it.
-  // The intake holds a link that launched the app until the stores have read
-  // the disk; joining earlier lost the list on a cold start (customer report
-  // 2026-10-24: "the QR code opens the app but doesn't give the shared list").
+  // A tapped or scanned share link: open the list if this phone is on it, else
+  // ask. The intake holds a link that launched the app until the stores have
+  // read the disk; joining earlier lost the list on a cold start (customer
+  // report 2026-10-24: "the QR code opens the app but doesn't give the shared
+  // list"). The question also waits for the splash to be gone.
+  const readyAt = useRef<number | null>(null);
+  if (ready && readyAt.current === null) readyAt.current = Date.now();
   useShareLinkIntake({
     ready,
-    join: (secret) => useListsStore.getState().joinShared(secret),
-    open: (listId) => {
+    join: (secret) => inviteTarget(secret, useListsStore.getState().lists),
+    open: (target) => {
       if (!navigationRef.isReady()) return false;
-      navigationRef.navigate('ListDetail', { listId });
+      const secret = askAbout(target);
+      if (secret === null) {
+        navigationRef.navigate('ListDetail', { listId: target });
+        return true;
+      }
+      if (Date.now() - (readyAt.current ?? Infinity) < SPLASH_MS) return false;
+      navigationRef.navigate('JoinList', { secret });
       return true;
     },
     onBadLink: () =>
@@ -222,6 +237,11 @@ export default function App() {
           name="Share"
           component={ShareScreen}
           options={{ presentation: 'modal' }}
+        />
+        <Stack.Screen
+          name="JoinList"
+          component={JoinListScreen}
+          options={{ presentation: 'transparentModal', animation: QA_MODE ? 'none' : 'fade' }}
         />
         <Stack.Screen name="Acknowledgements">
           {(props) => <Credits onBack={() => props.navigation.goBack()} />}

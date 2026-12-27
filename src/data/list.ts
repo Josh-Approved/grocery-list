@@ -120,13 +120,18 @@ export function clampQty(n: number): number {
  *  changes from 0 instead of telling the time, and stays below this. */
 const STAND_IN_DATES = 1_000_000;
 
+/** Joined, and the real list hasn't arrived yet. */
+export function isStandIn(list: GroceryList): boolean {
+  return !!list.shareIdentity && list.updatedAt < STAND_IN_DATES;
+}
+
 /** The list's own date after a change to it. The aisle order goes by that date,
  *  so a stand-in must keep losing to the real list whatever is done to it
  *  meanwhile: adding or ticking an item dates the item and leaves the list's
  *  date alone. Moving the aisles counts up by one, enough to win on phones that
  *  hold nothing but stand-ins. */
 export function listDateAfter(before: GroceryList, after: GroceryList): number {
-  if (!before.shareIdentity || before.updatedAt >= STAND_IN_DATES) return clockNow();
+  if (!isStandIn(before)) return clockNow();
   return before.updatedAt + (after.categoryOrder === before.categoryOrder ? 0 : 1);
 }
 

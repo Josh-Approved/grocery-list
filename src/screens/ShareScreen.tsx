@@ -6,7 +6,7 @@
  * stay synced forever (the link is just the introduction).
  */
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -23,6 +23,7 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../../App';
 import { useListsStore } from '../store/lists';
 import { buildShareLink, parseShareLink } from '../sync/share';
+import { askAbout, inviteTarget } from '../navigation/invites';
 import { t } from '../i18n';
 import {
   useTheme,
@@ -45,7 +46,6 @@ export default function ShareScreen({ route, navigation }: Props) {
 
   const list = useListsStore((st) => st.lists.find((l) => l.id === listId));
   const shareList = useListsStore((st) => st.shareList);
-  const joinShared = useListsStore((st) => st.joinShared);
 
   const [scanning, setScanning] = useState(false);
   const [badCode, setBadCode] = useState(false);
@@ -58,19 +58,25 @@ export default function ShareScreen({ route, navigation }: Props) {
     if (link) Share.share({ message: link }).catch(() => {});
   }, [link]);
 
+  // The camera reports a code it can see many times a second.
+  const handled = useRef(false);
   const onScanned = useCallback(
     ({ data }: { data: string }) => {
+      if (handled.current) return;
       const sec = parseShareLink(data);
-      const id = sec && joinShared(sec);
-      if (!id) {
+      const target = sec && inviteTarget(sec, useListsStore.getState().lists);
+      if (!target) {
         // Say so and keep looking: the right code may be the next one it sees.
         setBadCode(true);
         return;
       }
+      handled.current = true;
       setScanning(false);
-      navigation.replace('ListDetail', { listId: id });
+      const ask = askAbout(target);
+      if (ask === null) navigation.replace('ListDetail', { listId: target });
+      else navigation.navigate('JoinList', { secret: ask });
     },
-    [joinShared, navigation]
+    [navigation]
   );
 
   const startScan = useCallback(async () => {
@@ -78,6 +84,7 @@ export default function ShareScreen({ route, navigation }: Props) {
       const res = await requestPermission();
       if (!res.granted) return;
     }
+    handled.current = false;
     setBadCode(false);
     setScanning(true);
   }, [permission, requestPermission]);

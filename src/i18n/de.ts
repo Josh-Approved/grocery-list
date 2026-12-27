@@ -209,5 +209,14 @@ const de = {
     siriDefaultList: 'Standardliste',
     siriAskEachTime: 'Jedes Mal fragen',
   },
+  join: {
+    title: 'Dieser Liste beitreten?',
+    body: 'Alle darauf können sehen und ändern, was du darauf setzt. Deine anderen Listen und deine Sets bleiben bei dir.',
+    check: 'Tritt nur bei, wenn du weißt, wer den Link geschickt hat.',
+    button: 'Beitreten',
+    notNow: 'Nicht jetzt',
+    waiting: 'Du bist dabei. Die Liste erscheint, sobald du verbunden bist.',
+    quiet: 'Noch ist nichts angekommen. Bitte die Person, die den Link geschickt hat, die Liste einmal zu öffnen.',
+  },
 };
 export default de;

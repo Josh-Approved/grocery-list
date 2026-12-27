@@ -243,4 +243,13 @@ export const APP_STRINGS = {
     siriDefaultList: 'Default list',
     siriAskEachTime: 'Ask each time',
   },
+  join: {
+    title: 'Join this list?',
+    body: 'Everyone on it can see and change what you put there. Your other lists and your kits stay yours.',
+    check: 'Only join if you know who sent it.',
+    button: 'Join',
+    notNow: 'Not now',
+    waiting: "You've joined. The list appears when you're connected.",
+    quiet: 'Nothing has arrived yet. Ask whoever sent the link to open the list once.',
+  },
 } as const;

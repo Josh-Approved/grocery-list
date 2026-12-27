@@ -207,5 +207,14 @@ const fr = {
     siriDefaultList: 'Liste par défaut',
     siriAskEachTime: 'Demander à chaque fois',
   },
+  join: {
+    title: 'Rejoindre cette liste ?',
+    body: 'Toutes les personnes de la liste peuvent voir et modifier ce que vous y mettez. Vos autres listes et vos kits restent à vous.',
+    check: 'Rejoignez-la seulement si vous savez qui a envoyé le lien.',
+    button: 'Rejoindre',
+    notNow: 'Pas maintenant',
+    waiting: "C'est fait. La liste apparaîtra dès que vous serez connecté.",
+    quiet: "Rien n'est encore arrivé. Demandez à la personne qui a envoyé le lien d'ouvrir la liste une fois.",
+  },
 };
 export default fr;
