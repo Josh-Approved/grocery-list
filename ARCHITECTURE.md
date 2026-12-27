@@ -176,11 +176,9 @@ Sync is not the only thing that goes online:
 - **QR scanning on Android.** `expo-camera` uses Google's ML Kit. The image is
   processed on the phone, and ML Kit sends Google usage and diagnostic data.
 - **Tips and ratings** go through the App Store or Google Play.
-
-There is no update check. `updates.enabled` is `false` in `app.json`, so the
-`expo-updates` package is still built in but starts in its disabled mode and runs
-the bundle shipped with the app. A change to the JavaScript ships as a store
-release. Versions 1.0.15 and earlier contact Expo at every start.
+- **Updates.** At every start `expo-updates` asks Expo whether there is a newer
+  JavaScript bundle for this version of the app (`runtimeVersion` follows the app
+  version), so a fix can arrive without a store release.
 
 [PRIVACY.md](PRIVACY.md) says the same in plain words. If you change what the app
 sends, change that page in the same commit.
