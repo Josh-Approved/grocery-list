@@ -50,7 +50,6 @@ export default function WhatsNewScreen({ route, navigation }: Props) {
       />
       <View
         style={[s.sheet, { paddingBottom: sheetBottom, maxHeight: height * 0.9 }]}
-        accessibilityViewIsModal
       >
         <ScrollView showsVerticalScrollIndicator={false}>
           <Text ref={title} style={s.title} accessibilityRole="header">

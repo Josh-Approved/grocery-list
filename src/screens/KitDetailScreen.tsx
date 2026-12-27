@@ -15,23 +15,21 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, Pressable, FlatList, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ChevronLeft, MoreHorizontal, Plus, Pencil } from 'lucide-react-native';
+import { ChevronLeft, MoreHorizontal, Plus } from 'lucide-react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../../App';
 import { useKitsStore } from '../store/kits';
 import { useListsStore } from '../store/lists';
 import { followKit, placeOf, sharedListsOf } from '../store/kitPlaces';
-import { MAX_QTY } from '../data/list';
 import { visibleKitItems, isKitFull, kitItemCount, kitKey, type KitItem } from '../data/kit';
 import { Snackbar } from '../components/Snackbar';
-import { SwipeRow } from '../components/SwipeRow';
-import { Stepper } from '../components/Stepper';
 import { useActionMenu, usePrompt, useConfirm } from '../components/Dialogs';
 import { useItemEditor } from '../components/ItemEditor';
 import { useKitPlaceSheet } from '../components/KitPlaceSheet';
 import { ValueRow } from '../components/ValueRow';
 import { useRemovedKitStore } from '../navigation/removedKit';
 import AddIngredientsSheet from '../components/AddIngredientsSheet';
+import { KitItemRow } from '../components/KitItemRow';
 import { t } from '../i18n';
 import {
   useTheme,
@@ -46,15 +44,6 @@ import {
 import { boundedContent } from '../theme';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'KitDetail'>;
-
-/** "Flour, quantity 2, note 500 g". */
-function spokenItem(item: KitItem): string {
-  const name =
-    item.quantity > 1
-      ? t('detail.itemWithQtyA11y', { name: item.name, count: item.quantity })
-      : item.name;
-  return item.note ? t('detail.itemNoteA11y', { item: name, note: item.note }) : name;
-}
 
 export default function KitDetailScreen({ route, navigation }: Props) {
   // A kit's key, and the one it goes by now if it was given another, here
@@ -164,44 +153,14 @@ export default function KitDetailScreen({ route, navigation }: Props) {
 
   const renderItem = useCallback(
     ({ item }: { item: KitItem }) => (
-      <SwipeRow
+      <KitItemRow
+        item={item}
+        onEdit={() => editItem(item)}
         onDelete={() => removeWithUndo(item)}
-        actionLabel={t('common.delete')}
-        accessibilityLabel={t('detail.swipeToDeleteA11y', { name: item.name })}
-      >
-        <View style={s.itemRow}>
-          <Pressable
-            style={s.itemTap}
-            onPress={() => editItem(item)}
-            accessibilityRole="button"
-            accessibilityLabel={spokenItem(item)}
-            accessibilityHint={t('common.edit')}
-          >
-            <Text style={s.itemName}>{item.name}</Text>
-            {item.note ? <Text style={s.itemNote}>{item.note}</Text> : null}
-          </Pressable>
-
-          <Stepper
-            value={item.quantity}
-            onChange={(next) => setKitItemQuantity(kitId, item.id, next)}
-            min={1}
-            max={MAX_QTY}
-            label={t('detail.quantityOf', { name: item.name })}
-          />
-
-          <Pressable
-            onPress={() => editItem(item)}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={t('detail.editItemA11y', { name: item.name })}
-            style={({ pressed }) => [s.iconBtn, pressed && s.pressed]}
-          >
-            <Pencil size={18} color={c.fgMuted} strokeWidth={1.5} />
-          </Pressable>
-        </View>
-      </SwipeRow>
+        onQuantity={(next) => setKitItemQuantity(kitId, item.id, next)}
+      />
     ),
-    [s, c, removeWithUndo, editItem, setKitItemQuantity, kitId]
+    [removeWithUndo, editItem, setKitItemQuantity, kitId]
   );
 
   if (!kit) return null;
@@ -384,30 +343,6 @@ function makeStyles(c: Colors) {
       height: hairline,
       backgroundColor: c.hairline,
     },
-    itemRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingVertical: space.s3,
-      gap: space.s3,
-    },
-    itemTap: {
-      flex: 1,
-      justifyContent: 'center',
-      minHeight: target.min,
-      paddingVertical: space.s1,
-    },
-    itemName: {
-      ...ty.base,
-      fontFamily: fontFamily.sans,
-      color: c.fg,
-    },
-    itemNote: {
-      ...ty.sm,
-      fontFamily: fontFamily.sans,
-      color: c.fgMuted,
-      marginTop: space.s1,
-    },
-
     emptyWrap: { ...boundedContent, flexGrow: 1, justifyContent: 'center' },
     empty: { paddingHorizontal: space.s7, alignItems: 'center' },
     emptyTitle: {

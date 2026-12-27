@@ -76,7 +76,7 @@ export type RootStackParamList = {
  *  one tap away — you build kits here and select them while adding to a list. */
 export type TabParamList = {
   ListsTab: undefined;
-  KitsTab: { listId?: string } | undefined;
+  KitsTab: undefined;
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();

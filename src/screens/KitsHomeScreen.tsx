@@ -44,7 +44,7 @@ import { boundedContent } from '../theme';
 type Props = KitsTabProps | NativeStackScreenProps<RootStackParamList, 'ListKits'>;
 
 export default function KitsHomeScreen({ navigation, route }: Props) {
-  const listId = route.params?.listId;
+  const listId = (route.params as { listId?: string } | undefined)?.listId;
   // Both routes reach the same places from here.
   const go = navigation as KitsTabProps['navigation'];
   const { c } = useTheme();

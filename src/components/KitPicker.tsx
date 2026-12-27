@@ -12,7 +12,7 @@
  */
 
 import React, { useCallback, useMemo, useState } from 'react';
-import { AccessibilityInfo, View, Text, Pressable, FlatList, StyleSheet } from 'react-native';
+import { AccessibilityInfo, Platform, View, Text, Pressable, FlatList, StyleSheet } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Plus } from 'lucide-react-native';
 import { Snackbar } from './Snackbar';
@@ -89,7 +89,8 @@ export default function KitPicker({ listId }: Props) {
         return;
       }
       const message = addedMessage(done);
-      AccessibilityInfo.announceForAccessibility(message);
+      // Android reads the message bar by itself; iOS has to be told.
+      if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(message);
       setSnack({ message, undo: done.undo });
     },
     [listId]
