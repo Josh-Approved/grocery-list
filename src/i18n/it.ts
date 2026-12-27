@@ -156,7 +156,7 @@ const it = {
     renameKit: 'Rinomina kit',
     renameA11y: '{name}, rinomina',
     deleteKit: 'Elimina kit',
-    deleteKitConfirm: 'Eliminare questo kit? Se condividi una lista con qualcuno, verrà eliminato anche per quella persona e per altre a cui è stato passato. Non si può annullare.',
+    deleteKitConfirm: 'Eliminare {name}? Non si può annullare.',
     duplicate: 'Duplica',
     kitOptions: 'Opzioni del kit',
     kitSummary: '{name}, {count} articoli',
@@ -197,6 +197,11 @@ const it = {
       move: 'Spostalo',
       oldPhones: "Una versione meno recente dell'app in {list} può passare i kit ad altre liste o riportare un kit che togli.",
     },
+    whoHas: "Chi ce l'ha",
+    noteLabel: 'Nota',
+    notePlaceholder: 'es. 500 g, o quello grande',
+    noteHint: "La nota va sulla lista con l'articolo.",
+    deleteSharedConfirm: 'Eliminare {name} per tutte le persone in {list}? Non si può annullare.',
   },
   settings: {
     exportLists: 'Esporta liste e kit',
@@ -236,6 +241,9 @@ const it = {
     kitsSeveral: 'Ora ogni lista che condividi ha la sua copia dei tuoi kit, e una modifica resta in quella lista.',
     oldPhones: 'I telefoni non aggiornati possono ancora passare i kit ad altre liste.',
     more: 'Leggi la pagina sulla privacy',
+  },
+  limits: {
+    kitFull: 'Questo kit è pieno: ha 100 articoli.',
   },
 };
 export default it;

@@ -188,7 +188,7 @@ export const APP_STRINGS = {
     renameKit: 'Rename kit',
     renameA11y: '{name}, rename',
     deleteKit: 'Delete kit',
-    deleteKitConfirm: "Delete this kit? If you share a list with anyone, it's deleted for them too, and for others it was passed on to. This cannot be undone.",
+    deleteKitConfirm: 'Delete {name}? This cannot be undone.',
     duplicate: 'Duplicate',
     kitOptions: 'Kit options',
     kitSummary: '{name}, {count} items',
@@ -231,6 +231,11 @@ export const APP_STRINGS = {
       move: 'Move it',
       oldPhones: 'An older version of the app on {list} can pass kits to other lists, or bring back one you take off.',
     },
+    whoHas: 'Who has it',
+    noteLabel: 'Note',
+    notePlaceholder: 'e.g. 500 g, or the big one',
+    noteHint: 'The note goes on the list with the item.',
+    deleteSharedConfirm: 'Delete {name} for everyone on {list}? This cannot be undone.',
   },
   // Extends the shell settings namespace (title/appearance/theme*/language*/
   // yourData/about/export/import/nothingImported/couldntExport/couldntRead).
@@ -273,5 +278,8 @@ export const APP_STRINGS = {
     kitsSeveral: 'Each list you share now has its own copy of your kits, and a change stays on that list.',
     oldPhones: "Phones that haven't updated can still pass kits on to other lists.",
     more: 'Read the privacy page',
+  },
+  limits: {
+    kitFull: 'This kit is full at 100 items.',
   },
 } as const;

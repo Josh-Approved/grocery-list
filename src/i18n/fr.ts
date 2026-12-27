@@ -157,7 +157,7 @@ const fr = {
     renameKit: 'Renommer le kit',
     renameA11y: '{name}, renommer',
     deleteKit: 'Supprimer le kit',
-    deleteKitConfirm: "Supprimer ce kit ? Si vous partagez une liste avec quelqu'un, il sera aussi supprimé chez cette personne et chez d'autres à qui il a été transmis. Cette action est irréversible.",
+    deleteKitConfirm: 'Supprimer {name} ? Cette action est irréversible.',
     duplicate: 'Dupliquer',
     kitOptions: 'Options du kit',
     kitSummary: '{name}, {count} articles',
@@ -198,6 +198,11 @@ const fr = {
       move: 'Le déplacer',
       oldPhones: "Une ancienne version de l'app sur {list} peut transmettre des kits à d'autres listes, ou faire revenir un kit retiré.",
     },
+    whoHas: "Qui l'a",
+    noteLabel: 'Note',
+    notePlaceholder: 'p. ex. 500 g, ou le grand',
+    noteHint: "La note va sur la liste avec l'article.",
+    deleteSharedConfirm: 'Supprimer {name} pour toutes les personnes de {list} ? Cette action est irréversible.',
   },
   settings: {
     exportLists: 'Exporter les listes et les kits',
@@ -237,6 +242,9 @@ const fr = {
     kitsSeveral: 'Chaque liste que vous partagez a maintenant sa propre copie de vos kits, et une modification reste sur cette liste.',
     oldPhones: "Les téléphones qui n'ont pas fait la mise à jour peuvent encore transmettre des kits à d'autres listes.",
     more: 'Lire la page de confidentialité',
+  },
+  limits: {
+    kitFull: 'Ce kit est plein : il contient 100 articles.',
   },
 };
 export default fr;

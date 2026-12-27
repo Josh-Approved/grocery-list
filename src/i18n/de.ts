@@ -159,7 +159,7 @@ const de = {
     renameKit: 'Set umbenennen',
     renameA11y: '{name}, umbenennen',
     deleteKit: 'Set löschen',
-    deleteKitConfirm: 'Dieses Set löschen? Wenn du mit jemandem eine Liste teilst, wird es auch bei dieser Person gelöscht und bei anderen, an die es weitergegeben wurde. Das lässt sich nicht rückgängig machen.',
+    deleteKitConfirm: '{name} löschen? Das lässt sich nicht rückgängig machen.',
     duplicate: 'Duplizieren',
     kitOptions: 'Set-Optionen',
     kitSummary: '{name}, {count} Artikel',
@@ -200,6 +200,11 @@ const de = {
       move: 'Verschieben',
       oldPhones: 'Eine ältere App-Version auf {list} kann Sets an andere Listen weitergeben oder ein entferntes zurückbringen.',
     },
+    whoHas: 'Wer es hat',
+    noteLabel: 'Notiz',
+    notePlaceholder: 'z. B. 500 g oder die große',
+    noteHint: 'Die Notiz kommt mit dem Artikel auf die Liste.',
+    deleteSharedConfirm: '{name} für alle auf {list} löschen? Das lässt sich nicht rückgängig machen.',
   },
   settings: {
     exportLists: 'Listen und Sets exportieren',
@@ -239,6 +244,9 @@ const de = {
     kitsSeveral: 'Jede Liste, die du teilst, hat jetzt ihre eigene Kopie deiner Sets, und Änderungen bleiben dort.',
     oldPhones: 'Telefone ohne dieses Update können Sets noch an andere Listen weitergeben.',
     more: 'Datenschutzseite lesen',
+  },
+  limits: {
+    kitFull: 'Dieses Set ist mit 100 Artikeln voll.',
   },
 };
 export default de;

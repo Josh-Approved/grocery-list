@@ -3,28 +3,34 @@
  *
  * A kit is the short shopping shortlist for something you make — only the things
  * you actually need to buy, not the staples you always have. Add ingredients,
- * set a quantity each, rename or remove them. There's no "shop" here: a kit is a
- * template you select while adding to a list (the Add-items sheet's Kits tab).
+ * set a quantity and a note each, rename or remove them, and choose who has the
+ * kit. There's no "shop" here: a kit is a template you select while adding to a
+ * list (the Add-items sheet's Kits tab).
  *
  * Sibling of ListDetailScreen, deliberately simpler: no aisles, no check-off, no
  * finish-shop. Ingredients carry a remembered quantity + an auto-assigned aisle
  * (invisible here) so they land sorted when the kit is added to a list.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, Pressable, FlatList, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChevronLeft, MoreHorizontal, Plus, Pencil } from 'lucide-react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../../App';
 import { useKitsStore } from '../store/kits';
-import { followKit } from '../store/kitPlaces';
+import { useListsStore } from '../store/lists';
+import { followKit, placeOf, sharedListsOf } from '../store/kitPlaces';
 import { MAX_QTY } from '../data/list';
-import { visibleKitItems, kitItemCount, kitKey, type KitItem } from '../data/kit';
+import { visibleKitItems, isKitFull, kitItemCount, kitKey, type KitItem } from '../data/kit';
 import { Snackbar } from '../components/Snackbar';
 import { SwipeRow } from '../components/SwipeRow';
 import { Stepper } from '../components/Stepper';
 import { useActionMenu, usePrompt, useConfirm } from '../components/Dialogs';
+import { useItemEditor } from '../components/ItemEditor';
+import { useKitPlaceSheet } from '../components/KitPlaceSheet';
+import { ValueRow } from '../components/ValueRow';
+import { useRemovedKitStore } from '../navigation/removedKit';
 import AddIngredientsSheet from '../components/AddIngredientsSheet';
 import { t } from '../i18n';
 import {
@@ -41,9 +47,20 @@ import { boundedContent } from '../theme';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'KitDetail'>;
 
+/** "Flour, quantity 2, note 500 g". */
+function spokenItem(item: KitItem): string {
+  const name =
+    item.quantity > 1
+      ? t('detail.itemWithQtyA11y', { name: item.name, count: item.quantity })
+      : item.name;
+  return item.note ? t('detail.itemNoteA11y', { item: name, note: item.note }) : name;
+}
+
 export default function KitDetailScreen({ route, navigation }: Props) {
-  // A kit's key, and the one it goes by now if it was given another.
-  const kitId = useKitsStore((st) => followKit(st.kits, route.params.kitId));
+  // A kit's key, and the one it goes by now if it was given another, here
+  // (moved to another place) or by someone else.
+  const [movedTo, setMovedTo] = useState<string | null>(null);
+  const kitId = useKitsStore((st) => followKit(st.kits, movedTo ?? route.params.kitId));
   const { c } = useTheme();
   const s = makeStyles(c);
 
@@ -52,22 +69,33 @@ export default function KitDetailScreen({ route, navigation }: Props) {
   const duplicateKit = useKitsStore((st) => st.duplicateKit);
   const deleteKit = useKitsStore((st) => st.deleteKit);
   const setKitItemQuantity = useKitsStore((st) => st.setKitItemQuantity);
-  const setKitItemName = useKitsStore((st) => st.setKitItemName);
   const deleteKitItem = useKitsStore((st) => st.deleteKitItem);
   const restoreKitItems = useKitsStore((st) => st.restoreKitItems);
 
   const menu = useActionMenu();
   const prompt = usePrompt();
   const confirm = useConfirm();
+  const { open: openEditor, element: editorElement } = useItemEditor();
+  const places = useKitPlaceSheet(setMovedTo);
+  const lists = useListsStore((st) => st.lists);
+  const shared = sharedListsOf(lists);
+  const list = kit ? shared.find((l) => l.id === placeOf(kit, lists)) : undefined;
   const [addOpen, setAddOpen] = useState(false);
-  const [snack, setSnack] = useState<{ message: string; undo: () => void } | null>(
+  const [snack, setSnack] = useState<{ message: string; undo?: () => void } | null>(
     null
   );
 
-  // The kit can vanish (deleted here or via a synced delete). Leave.
+  // The kit can vanish or be deleted by someone else. Leave, and say so.
+  const leaving = useRef(false);
   useEffect(() => {
+    if (leaving.current) return;
     if (!kit) navigation.goBack();
-  }, [kit, navigation]);
+    else if (kit.deletedAt != null) {
+      leaving.current = true;
+      useRemovedKitStore.setState({ removed: { key: kitId, name: kit.name } });
+      navigation.goBack();
+    }
+  }, [kit, kitId, navigation]);
 
   const items = kit ? visibleKitItems(kit) : [];
   const count = kit ? kitItemCount(kit) : 0;
@@ -85,30 +113,8 @@ export default function KitDetailScreen({ route, navigation }: Props) {
   );
 
   const editItem = useCallback(
-    (item: KitItem) => {
-      menu.open({
-        title: item.name,
-        options: [
-          {
-            label: t('common.rename'),
-            onPress: () =>
-              prompt.open({
-                title: t('detail.editItem'),
-                initialValue: item.name,
-                selectAll: true,
-                confirmLabel: t('common.save'),
-                onSubmit: (name) => setKitItemName(kitId, item.id, name),
-              }),
-          },
-          {
-            label: t('common.delete'),
-            destructive: true,
-            onPress: () => removeWithUndo(item),
-          },
-        ],
-      });
-    },
-    [menu, prompt, setKitItemName, removeWithUndo, kitId]
+    (item: KitItem) => openEditor({ kitKey: kitId, itemId: item.id, onRemove: removeWithUndo }),
+    [openEditor, removeWithUndo, kitId]
   );
 
   const openKitMenu = useCallback(() => {
@@ -140,10 +146,13 @@ export default function KitDetailScreen({ route, navigation }: Props) {
           onPress: () =>
             confirm.open({
               title: t('kits.deleteKit'),
-              message: t('kits.deleteKitConfirm'),
+              message: list
+                ? t('kits.deleteSharedConfirm', { name: kit.name, list: list.name })
+                : t('kits.deleteKitConfirm', { name: kit.name }),
               confirmLabel: t('common.delete'),
               destructive: true,
               onConfirm: () => {
+                leaving.current = true;
                 deleteKit(kitId);
                 navigation.goBack();
               },
@@ -151,7 +160,7 @@ export default function KitDetailScreen({ route, navigation }: Props) {
         },
       ],
     });
-  }, [menu, prompt, confirm, kit, renameKit, duplicateKit, deleteKit, navigation, kitId]);
+  }, [menu, prompt, confirm, kit, list, renameKit, duplicateKit, deleteKit, navigation, kitId]);
 
   const renderItem = useCallback(
     ({ item }: { item: KitItem }) => (
@@ -163,28 +172,13 @@ export default function KitDetailScreen({ route, navigation }: Props) {
         <View style={s.itemRow}>
           <Pressable
             style={s.itemTap}
-            onPress={() =>
-              prompt.open({
-                title: t('detail.editItem'),
-                initialValue: item.name,
-                selectAll: true,
-                confirmLabel: t('common.save'),
-                onSubmit: (name) => setKitItemName(kitId, item.id, name),
-              })
-            }
+            onPress={() => editItem(item)}
             accessibilityRole="button"
-            accessibilityLabel={
-              item.quantity > 1
-                ? t('detail.itemWithQtyA11y', {
-                    name: item.name,
-                    count: item.quantity,
-                  })
-                : t('detail.editItemA11y', { name: item.name })
-            }
+            accessibilityLabel={spokenItem(item)}
+            accessibilityHint={t('common.edit')}
           >
-            <Text style={s.itemName} numberOfLines={2}>
-              {item.name}
-            </Text>
+            <Text style={s.itemName}>{item.name}</Text>
+            {item.note ? <Text style={s.itemNote}>{item.note}</Text> : null}
           </Pressable>
 
           <Stepper
@@ -207,7 +201,7 @@ export default function KitDetailScreen({ route, navigation }: Props) {
         </View>
       </SwipeRow>
     ),
-    [s, c, removeWithUndo, editItem, setKitItemName, setKitItemQuantity, prompt, kitId]
+    [s, c, removeWithUndo, editItem, setKitItemQuantity, kitId]
   );
 
   if (!kit) return null;
@@ -258,9 +252,22 @@ export default function KitDetailScreen({ route, navigation }: Props) {
         </Pressable>
       </View>
 
+      {shared.length > 0 ? (
+        <View style={s.whoRow}>
+          <ValueRow
+            label={t('kits.whoHas')}
+            value={list ? list.name : t('kits.justYou')}
+            onPress={() => places.open(kitId)}
+          />
+        </View>
+      ) : null}
+
       <View style={s.addBar}>
         <Pressable
-          onPress={() => setAddOpen(true)}
+          onPress={() => {
+            if (isKitFull(kit)) setSnack({ message: t('limits.kitFull') });
+            else setAddOpen(true);
+          }}
           accessibilityRole="button"
           accessibilityLabel={t('kits.addIngredient')}
           style={({ pressed }) => [s.addTrigger, pressed && s.pressed]}
@@ -294,14 +301,16 @@ export default function KitDetailScreen({ route, navigation }: Props) {
       <Snackbar
         visible={!!snack}
         message={snack?.message ?? ''}
-        actionLabel={t('common.undo')}
-        onAction={() => snack?.undo()}
+        actionLabel={snack?.undo ? t('common.undo') : undefined}
+        onAction={snack?.undo}
         onDismiss={() => setSnack(null)}
       />
 
       {menu.element}
       {prompt.element}
       {confirm.element}
+      {editorElement}
+      {places.element}
     </SafeAreaView>
   );
 }
@@ -338,6 +347,8 @@ function makeStyles(c: Colors) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+
+    whoRow: { ...boundedContent, paddingHorizontal: space.s6, paddingBottom: space.s4 },
 
     addBar: {
       ...boundedContent,
@@ -389,6 +400,12 @@ function makeStyles(c: Colors) {
       ...ty.base,
       fontFamily: fontFamily.sans,
       color: c.fg,
+    },
+    itemNote: {
+      ...ty.sm,
+      fontFamily: fontFamily.sans,
+      color: c.fgMuted,
+      marginTop: space.s1,
     },
 
     emptyWrap: { ...boundedContent, flexGrow: 1, justifyContent: 'center' },

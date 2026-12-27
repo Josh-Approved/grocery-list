@@ -59,7 +59,7 @@ export default function AddIngredientsSheet({ visible, kitId, onClose }: Props) 
 
   const onAdd = useCallback(
     (name: string, category?: Parameters<typeof addKitItem>[3]) => {
-      addKitItem(kitId, name, activeLocale, category);
+      return addKitItem(kitId, name, activeLocale, category);
     },
     [addKitItem, kitId, activeLocale]
   );

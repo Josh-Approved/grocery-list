@@ -8,7 +8,7 @@
  */
 
 import React from 'react';
-import { render, screen, userEvent, waitFor } from '@testing-library/react-native';
+import { act, render, screen, userEvent, waitFor } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 const METRICS = {
@@ -41,6 +41,8 @@ jest.mock('../../store/db', () => ({
   deleteListFromDb: jest.fn(() => Promise.resolve()),
   loadAllKits: jest.fn(() => Promise.resolve([])),
   saveKit: jest.fn(() => Promise.resolve()),
+  saveKits: jest.fn(() => Promise.resolve()),
+  removeKitRow: jest.fn(() => Promise.resolve()),
   putTombstone: jest.fn(() => Promise.resolve()),
   removeTombstone: jest.fn(() => Promise.resolve()),
   getSyncMeta: jest.fn(() => Promise.resolve(null)),
@@ -53,6 +55,10 @@ import KitDetailScreen from '../KitDetailScreen';
 import { t } from '../../i18n';
 import { useKitsStore } from '../../store/kits';
 import { makeKit, makeKitItem } from '../../data/kit';
+import { useListsStore } from '../../store/lists';
+import { makeList } from '../../data/list';
+import { makeShareIdentity } from '../../sync/share';
+import { useRemovedKitStore } from '../../navigation/removedKit';
 
 function seedKit() {
   const kit = makeKit('Weeknight pasta');
@@ -84,6 +90,8 @@ async function renderScreen(
 describe('KitDetailScreen', () => {
   beforeEach(() => {
     useKitsStore.setState({ kits: [], hydrated: true });
+    useListsStore.setState({ lists: [], hydrated: true });
+    useRemovedKitStore.setState({ removed: null });
   });
 
   it('goes back when the back button is pressed', async () => {
@@ -140,7 +148,7 @@ describe('KitDetailScreen', () => {
 
     await user.press(screen.getByRole('button', { name: 'Kit options' }));
     await user.press(await screen.findByRole('button', { name: 'Delete kit' }));
-    expect(await screen.findByText(t('kits.deleteKitConfirm'))).toBeOnTheScreen();
+    expect(await screen.findByText(t('kits.deleteKitConfirm', { name: 'Weeknight pasta' }))).toBeOnTheScreen();
     expect(deletedAt()).toBeUndefined();
     expect(navigation.goBack).not.toHaveBeenCalled();
 
@@ -180,49 +188,99 @@ describe('KitDetailScreen', () => {
     expect(await screen.findByText('Add ingredients')).toBeTruthy();
   });
 
-  it('opens the rename prompt when an item name is tapped', async () => {
+  it('opens the edit sheet from an item name, with name, note and number only', async () => {
     const kit = seedKit();
     const user = userEvent.setup();
     await renderScreen(kit.id);
 
-    // The item-name Pressable and the pencil icon both carry "Edit {name}".
-    // The first is the name row, which opens the rename prompt directly.
-    const spaghetti = screen.getAllByRole('button', { name: 'Edit Spaghetti' });
-    await user.press(spaghetti[0]);
-    const field = await screen.findByLabelText('Edit item');
+    await user.press(screen.getByRole('button', { name: 'Spaghetti' }));
+    expect(screen.getByRole('header', { name: 'Edit item' })).toBeOnTheScreen();
+    expect(screen.queryByText('Aisle')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Usual' })).toBeNull();
+    expect(screen.getByText('The note goes on the list with the item.')).toBeOnTheScreen();
+
+    const field = screen.getByLabelText('Item');
     await user.clear(field);
     await user.type(field, 'Bucatini');
-    await user.press(screen.getByRole('button', { name: 'Save' }));
+    await user.type(screen.getByLabelText('Note'), '500 g');
+    await user.press(screen.getByRole('button', { name: 'Done' }));
 
-    const names = useKitsStore
-      .getState()
-      .kits.find((k) => k.id === kit.id)!
-      .items.map((i) => i.name);
-    expect(names).toContain('Bucatini');
+    expect(screen.getByRole('button', { name: 'Bucatini, note 500 g' })).toBeOnTheScreen();
+    expect(screen.getByText('500 g')).toBeOnTheScreen();
   });
 
-  it('opens the per-item edit menu (pencil) and can delete the item', async () => {
+  it('keeps what you typed when someone else changes the item', async () => {
     const kit = seedKit();
     const user = userEvent.setup();
     await renderScreen(kit.id);
 
-    // Two controls share "Edit {name}": the name row and the pencil icon.
-    // The pencil (the last one) opens the per-item action menu.
-    const editButtons = screen.getAllByRole('button', { name: 'Edit Passata' });
-    await user.press(editButtons[editButtons.length - 1]);
+    await user.press(screen.getByRole('button', { name: 'Edit Spaghetti' }));
+    await user.type(screen.getByLabelText('Note'), 'thin');
+    await act(async () =>
+      useKitsStore.getState().setKitItemName(kit.id, kit.items[0].id, 'Linguine')
+    );
+    expect(screen.getByLabelText('Note').props.value).toBe('thin');
+    await user.press(screen.getByRole('button', { name: 'Done' }));
 
-    // The action menu offers Delete (a button); choosing it removes the item.
-    await user.press(await screen.findByRole('button', { name: 'Delete' }));
+    const item = useKitsStore.getState().getKit(kit.id)!.items[0];
+    expect([item.name, item.note]).toEqual(['Linguine', 'thin']);
+  });
 
-    // Menu actions are deferred past the sheet dismissal (~260ms).
-    await waitFor(() => {
-      const visibleNames = useKitsStore
-        .getState()
-        .kits.find((k) => k.id === kit.id)!
-        .items.filter((i) => i.deletedAt == null)
-        .map((i) => i.name);
-      expect(visibleNames).not.toContain('Passata');
-      expect(visibleNames).toContain('Spaghetti');
-    });
+  it('deletes an item from the edit sheet (pencil), with Undo', async () => {
+    const kit = seedKit();
+    const user = userEvent.setup();
+    await renderScreen(kit.id);
+    const names = () =>
+      useKitsStore.getState().getKit(kit.id)!.items.filter((i) => i.deletedAt == null).map((i) => i.name);
+
+    await user.press(screen.getByRole('button', { name: 'Edit Passata' }));
+    await user.press(screen.getByRole('button', { name: 'Delete' }));
+    expect(names()).toEqual(['Spaghetti']);
+
+    await user.press(screen.getByRole('button', { name: 'Undo' }));
+    expect(names()).toEqual(['Spaghetti', 'Passata']);
+  });
+
+  it('says when the kit is full instead of adding more', async () => {
+    const kit = seedKit();
+    kit.items = Array.from({ length: 100 }, (_, i) => makeKitItem(`Item ${i}`));
+    const user = userEvent.setup();
+    await renderScreen(kit.id);
+
+    await user.press(screen.getByRole('button', { name: 'Add an ingredient' }));
+    expect(screen.getByText('This kit is full at 100 items.')).toBeOnTheScreen();
+    expect(screen.queryByText('Add ingredients')).toBeNull();
+  });
+
+  it('has no "Who has it" row without a shared list', async () => {
+    const kit = seedKit();
+    await renderScreen(kit.id);
+    expect(screen.queryByRole('button', { name: /Who has it/ })).toBeNull();
+  });
+
+  it('shows who has it, and follows the kit when you move it', async () => {
+    const home = { ...makeList('Home'), shareIdentity: makeShareIdentity() };
+    useListsStore.setState({ lists: [home], hydrated: true });
+    const kit = seedKit();
+    const user = userEvent.setup();
+    const { navigation } = await renderScreen(kit.id);
+
+    await user.press(screen.getByRole('button', { name: 'Who has it, Just you' }));
+    await user.press(screen.getByRole('radio', { name: 'Home' }));
+    await user.press(screen.getByRole('button', { name: 'Done' }));
+
+    expect(screen.getByRole('button', { name: 'Who has it, Home' })).toBeOnTheScreen();
+    expect(screen.getByText('Spaghetti')).toBeOnTheScreen();
+    expect(navigation.goBack).not.toHaveBeenCalled();
+    expect(useRemovedKitStore.getState().removed).toBeNull();
+  });
+
+  it('goes back and leaves word when someone else deletes it', async () => {
+    const kit = seedKit();
+    const { navigation } = await renderScreen(kit.id);
+    await act(async () => useKitsStore.getState().deleteKit(kit.id));
+
+    expect(navigation.goBack).toHaveBeenCalledTimes(1);
+    expect(useRemovedKitStore.getState().removed).toEqual({ key: kit.id, name: 'Weeknight pasta' });
   });
 });

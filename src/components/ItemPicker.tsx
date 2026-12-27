@@ -55,8 +55,8 @@ import {
 interface Props {
   /** Lowercased names already present on the target (list items / kit items). */
   activeNames: Set<string>;
-  /** Add a picked or typed item to the target. */
-  onAdd: (name: string, category?: Category) => void;
+  /** Add a picked or typed item to the target. False when it is full. */
+  onAdd: (name: string, category?: Category) => boolean | void;
   /** Target name, for the "Added to …" toast. */
   targetName: string;
   /** Close the whole sheet (the empty-submit "I'm done" path). */
@@ -269,7 +269,10 @@ export default function ItemPicker({
     (name: string, category?: Category) => {
       const n = name.trim();
       if (!n) return;
-      onAdd(n, category);
+      if (onAdd(n, category) === false) {
+        setSnack({ message: t('limits.kitFull'), durationMs: 5000 });
+        return;
+      }
       recordUse(n);
       // Clear the search box on every add (typed OR tapped) so the next add
       // starts clean and a stray partial term ("sal") can't be re-added by a

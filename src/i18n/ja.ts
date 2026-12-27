@@ -158,7 +158,7 @@ const ja = {
     renameKit: 'キット名を変更',
     renameA11y: '{name}、名前を変更',
     deleteKit: 'キットを削除',
-    deleteKitConfirm: 'このキットを削除しますか？誰かとリストを共有している場合は、その人の電話からも、そこからさらに渡った先の電話からも削除されます。この操作は取り消せません。',
+    deleteKitConfirm: '「{name}」を削除しますか？この操作は取り消せません。',
     duplicate: '複製',
     kitOptions: 'キットのオプション',
     kitSummary: '{name}、{count}件',
@@ -199,6 +199,11 @@ const ja = {
       move: '移す',
       oldPhones: '「{list}」にある古いバージョンのアプリからは、キットがほかのリストに渡ったり、外したキットが戻ったりすることがあります。',
     },
+    whoHas: '持っている人',
+    noteLabel: 'メモ',
+    notePlaceholder: '例：500 g、大きいほう',
+    noteHint: 'メモは品物と一緒にリストに入ります。',
+    deleteSharedConfirm: '「{list}」の全員から「{name}」を削除しますか？この操作は取り消せません。',
   },
   settings: {
     exportLists: 'リストとキットを書き出す',
@@ -238,6 +243,9 @@ const ja = {
     kitsSeveral: '共有している各リストにキットのコピーができ、変更はそのリストだけに反映されます。',
     oldPhones: 'アップデートしていない電話からは、キットがほかのリストに渡ることがあります。',
     more: 'プライバシーのページを読む',
+  },
+  limits: {
+    kitFull: 'このキットは100件でいっぱいです。',
   },
 };
 export default ja;

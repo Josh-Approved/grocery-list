@@ -14,6 +14,9 @@
  * snackbar (the "hard to lose" tenet). Name/note commit on close; quantity,
  * aisle, and usual apply immediately, matching the app's instant-with-undo feel.
  *
+ * A kit's item opens the same sheet, with its name, note, number and Delete: a
+ * kit has no aisles or usuals to pick.
+ *
  * Cross-platform: pure RN `Modal` + the shared dialog tokens — no
  * `ActionSheetIOS` / `Alert.prompt` (canon § Cross-platform functional parity).
  */
@@ -36,6 +39,8 @@ import { useReducedMotion, useSheetBottom } from './Dialogs';
 import { Stepper } from './Stepper';
 import { useListsStore } from '../store/lists';
 import { useAccountStore } from '../store/account';
+import { useKitsStore } from '../store/kits';
+import { kitKey, type KitItem } from '../data/kit';
 import { MAX_QTY, type GroceryItem } from '../data/list';
 import { MAX_NOTE } from '../data/note';
 import { DEFAULT_CATEGORY_ORDER, categoryLabel } from '../data/categories';
@@ -51,12 +56,20 @@ import {
   type Colors,
 } from '../theme';
 
-interface EditTarget {
-  listId: string;
-  itemId: string;
-  /** Delete bubbles to the screen so it can offer Undo (the screen owns the
-   *  snackbar). */
-  onRemove: (item: GroceryItem) => void;
+/** Delete bubbles to the screen so it can offer Undo (the screen owns the
+ *  snackbar). */
+type EditTarget =
+  | { listId: string; itemId: string; onRemove: (item: GroceryItem) => void; kitKey?: undefined }
+  | { kitKey: string; itemId: string; onRemove: (item: KitItem) => void; listId?: undefined };
+
+/** The name and note the item has now, or undefined once it is gone. */
+function liveItem(cfg: EditTarget): GroceryItem | KitItem | undefined {
+  if (cfg.listId !== undefined) {
+    const list = useListsStore.getState().lists.find((l) => l.id === cfg.listId);
+    return list?.items.find((i) => i.id === cfg.itemId);
+  }
+  const kit = useKitsStore.getState().getKit(cfg.kitKey);
+  return kit?.items.find((i) => i.id === cfg.itemId && i.deletedAt == null);
 }
 
 export function useItemEditor(): {
@@ -78,12 +91,19 @@ export function useItemEditor(): {
   const [addingAisle, setAddingAisle] = useState(false);
   const [aisleDraft, setAisleDraft] = useState('');
 
-  // Live list/item — so quantity/aisle/usual edits reflect instantly in the
-  // sheet, and a freshly created aisle appears among the chips at once.
+  // Live list or kit and item, so quantity/aisle/usual edits reflect instantly
+  // in the sheet, and a freshly created aisle appears among the chips at once.
   const list = useListsStore((st) =>
-    target_ ? st.lists.find((l) => l.id === target_.listId) : undefined
+    target_?.listId !== undefined ? st.lists.find((l) => l.id === target_.listId) : undefined
   );
-  const item = list?.items.find((i) => i.id === target_?.itemId);
+  const kit = useKitsStore((st) =>
+    target_?.kitKey !== undefined ? st.kits.find((k) => kitKey(k) === target_.kitKey) : undefined
+  );
+  const forKit = target_?.kitKey !== undefined;
+  const listItem = list?.items.find((i) => i.id === target_?.itemId);
+  const item: GroceryItem | KitItem | undefined = forKit
+    ? kit?.items.find((i) => i.id === target_?.itemId && i.deletedAt == null)
+    : listItem;
   const categoryOrder = list?.categoryOrder ?? DEFAULT_CATEGORY_ORDER;
 
   const setQuantity = useListsStore((st) => st.setQuantity);
@@ -96,11 +116,12 @@ export function useItemEditor(): {
   const addStaple = useAccountStore((st) => st.addStaple);
   const removeStaple = useAccountStore((st) => st.removeStaple);
 
+  const setKitItemName = useKitsStore((st) => st.setKitItemName);
+  const setKitItemNote = useKitsStore((st) => st.setKitItemNote);
+  const setKitItemQuantity = useKitsStore((st) => st.setKitItemQuantity);
+
   const open = useCallback((cfg: EditTarget) => {
-    const found = useListsStore
-      .getState()
-      .lists.find((l) => l.id === cfg.listId)
-      ?.items.find((i) => i.id === cfg.itemId);
+    const found = liveItem(cfg);
     setName(found?.name ?? '');
     setNote(found?.note ?? '');
     setOpened({ name: found?.name ?? '', note: found?.note ?? '' });
@@ -113,7 +134,7 @@ export function useItemEditor(): {
     Keyboard.dismiss();
     const cur = target_;
     const draft = aisleDraft.trim();
-    if (cur && draft) {
+    if (cur?.listId !== undefined && draft) {
       const key = addCategory(cur.listId, draft);
       if (key) recategorize(cur.listId, cur.itemId, key);
     }
@@ -124,37 +145,42 @@ export function useItemEditor(): {
   const commitAndClose = useCallback(() => {
     const cur = target_;
     if (cur) {
-      const live = useListsStore
-        .getState()
-        .lists.find((l) => l.id === cur.listId)
-        ?.items.find((i) => i.id === cur.itemId);
+      const live = liveItem(cur);
       if (live) {
         const nextName = name.trim();
         // Only write when actually changed — an unchanged close shouldn't bump
         // updatedAt and ripple a no-op through sync.
         if (nextName && nextName !== opened.name && nextName !== live.name) {
-          setItemName(cur.listId, cur.itemId, nextName);
+          if (cur.listId !== undefined) setItemName(cur.listId, cur.itemId, nextName);
+          else setKitItemName(cur.kitKey, cur.itemId, nextName);
         }
         if (note !== opened.note && note.trim() !== (live.note ?? '')) {
-          setItemNote(cur.listId, cur.itemId, note);
+          if (cur.listId !== undefined) setItemNote(cur.listId, cur.itemId, note);
+          else setKitItemNote(cur.kitKey, cur.itemId, note);
         }
       }
     }
     setAddingAisle(false);
     setAisleDraft('');
     setTarget(null);
-  }, [target_, name, note, opened, setItemName, setItemNote]);
+  }, [target_, name, note, opened, setItemName, setItemNote, setKitItemName, setKitItemNote]);
 
   const handleDelete = useCallback(() => {
     const cur = target_;
     if (cur && item) {
-      const snapshot = item;
       setTarget(null);
-      cur.onRemove(snapshot);
+      // The item is the kind that goes with this target.
+      (cur.onRemove as (removed: typeof item) => void)(item);
       return;
     }
     setTarget(null);
   }, [target_, item]);
+
+  const changeQuantity = (q: number) => {
+    if (!target_) return;
+    if (target_.listId !== undefined) setQuantity(target_.listId, target_.itemId, q);
+    else setKitItemQuantity(target_.kitKey, target_.itemId, q);
+  };
 
   const toggleUsual = useCallback(() => {
     if (!item) return;
@@ -217,17 +243,19 @@ export function useItemEditor(): {
                   accessibilityLabel={t('detail.itemNameLabel')}
                 />
 
-                <Text style={s.fieldLabel}>{t('detail.noteTitle')}</Text>
+                <Text style={s.fieldLabel}>{t(forKit ? 'kits.noteLabel' : 'detail.noteTitle')}</Text>
                 <TextInput
                   style={[s.input, s.noteInput]}
                   value={note}
                   onChangeText={setNote}
-                  placeholder={t('detail.notePlaceholder')}
+                  placeholder={t(forKit ? 'kits.notePlaceholder' : 'detail.notePlaceholder')}
                   placeholderTextColor={c.fgMuted}
                   multiline
                   maxLength={Math.max(MAX_NOTE, opened.note.length)}
-                  accessibilityLabel={t('detail.noteTitle')}
+                  accessibilityLabel={t(forKit ? 'kits.noteLabel' : 'detail.noteTitle')}
+                  accessibilityHint={forKit ? t('kits.noteHint') : undefined}
                 />
+                {forKit ? <Text style={s.noteHint}>{t('kits.noteHint')}</Text> : null}
 
                 <View style={s.qtyRow}>
                   <Text style={[s.fieldLabel, s.qtyLabel]}>
@@ -237,88 +265,91 @@ export function useItemEditor(): {
                     value={item.quantity}
                     min={1}
                     max={MAX_QTY}
-                    onChange={(q) =>
-                      target_ && setQuantity(target_.listId, target_.itemId, q)
-                    }
+                    onChange={changeQuantity}
                     label={t('detail.quantityOf', { name: item.name })}
                   />
                 </View>
 
-                <Text style={s.fieldLabel}>{t('detail.aisleLabel')}</Text>
-                <View style={s.chips}>
-                  {categoryOrder.map((cat) => {
-                    const on = cat === item.category;
-                    return (
-                      <Pressable
-                        key={cat}
-                        onPress={() =>
-                          target_ &&
-                          recategorize(target_.listId, target_.itemId, cat)
-                        }
-                        hitSlop={6}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: on }}
-                        accessibilityLabel={categoryLabel(cat)}
-                        style={({ pressed }) => [
-                          s.chip,
-                          on && s.chipOn,
-                          pressed && s.pressed,
-                        ]}
-                      >
-                        <Text style={[s.chipText, on && s.chipTextOn]}>
-                          {categoryLabel(cat)}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                  {!addingAisle ? (
-                    <Pressable
-                      onPress={() => setAddingAisle(true)}
-                      hitSlop={6}
-                      accessibilityRole="button"
-                      accessibilityLabel={t('detail.newAisle')}
-                      style={({ pressed }) => [
-                        s.chip,
-                        s.chipAdd,
-                        pressed && s.pressed,
-                      ]}
-                    >
-                      <Plus size={14} color={c.fgMuted} strokeWidth={1.5} />
-                      <Text style={[s.chipText, s.chipAddText]}>
-                        {t('detail.newAisle')}
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                </View>
+                {!forKit ? (
+                  <>
+                    <Text style={s.fieldLabel}>{t('detail.aisleLabel')}</Text>
+                    <View style={s.chips}>
+                      {categoryOrder.map((cat) => {
+                        const on = cat === item.category;
+                        return (
+                          <Pressable
+                            key={cat}
+                            onPress={() =>
+                              target_?.listId !== undefined &&
+                              recategorize(target_.listId, target_.itemId, cat)
+                            }
+                            hitSlop={6}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: on }}
+                            accessibilityLabel={categoryLabel(cat)}
+                            style={({ pressed }) => [
+                              s.chip,
+                              on && s.chipOn,
+                              pressed && s.pressed,
+                            ]}
+                          >
+                            <Text style={[s.chipText, on && s.chipTextOn]}>
+                              {categoryLabel(cat)}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                      {!addingAisle ? (
+                        <Pressable
+                          onPress={() => setAddingAisle(true)}
+                          hitSlop={6}
+                          accessibilityRole="button"
+                          accessibilityLabel={t('detail.newAisle')}
+                          style={({ pressed }) => [
+                            s.chip,
+                            s.chipAdd,
+                            pressed && s.pressed,
+                          ]}
+                        >
+                          <Plus size={14} color={c.fgMuted} strokeWidth={1.5} />
+                          <Text style={[s.chipText, s.chipAddText]}>
+                            {t('detail.newAisle')}
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
 
-                {addingAisle ? (
-                  <View style={s.aisleInputRow}>
-                    <TextInput
-                      style={[s.input, s.aisleInput]}
-                      value={aisleDraft}
-                      onChangeText={setAisleDraft}
-                      placeholder={t('detail.newAislePlaceholder')}
-                      placeholderTextColor={c.fgMuted}
-                      autoFocus
-                      returnKeyType="done"
-                      maxLength={40}
-                      onSubmitEditing={commitAisle}
-                      accessibilityLabel={t('detail.newAislePlaceholder')}
-                    />
-                    <Pressable
-                      onPress={commitAisle}
-                      disabled={aisleDraft.trim().length === 0}
-                      accessibilityRole="button"
-                      accessibilityLabel={t('common.add')}
-                      style={({ pressed }) => [
-                        s.aisleAddBtn,
-                        aisleDraft.trim().length === 0 && s.aisleAddDisabled,
-                        pressed && s.pressed,
-                      ]}
-                    >
-                      <Text style={s.aisleAddText}>{t('common.add')}</Text>
-                    </Pressable>
-                  </View>
+                    {addingAisle ? (
+                      <View style={s.aisleInputRow}>
+                        <TextInput
+                          style={[s.input, s.aisleInput]}
+                          value={aisleDraft}
+                          onChangeText={setAisleDraft}
+                          placeholder={t('detail.newAislePlaceholder')}
+                          placeholderTextColor={c.fgMuted}
+                          autoFocus
+                          returnKeyType="done"
+                          maxLength={40}
+                          onSubmitEditing={commitAisle}
+                          accessibilityLabel={t('detail.newAislePlaceholder')}
+                        />
+                        <Pressable
+                          onPress={commitAisle}
+                          disabled={aisleDraft.trim().length === 0}
+                          accessibilityRole="button"
+                          accessibilityLabel={t('common.add')}
+                          style={({ pressed }) => [
+                            s.aisleAddBtn,
+                            aisleDraft.trim().length === 0 && s.aisleAddDisabled,
+                            pressed && s.pressed,
+                          ]}
+                        >
+                          <Text style={s.aisleAddText}>{t('common.add')}</Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
+
+                  </>
                 ) : null}
 
                 <View style={s.divider} />
@@ -332,45 +363,47 @@ export function useItemEditor(): {
                  * by accident.
                  */}
                 <View style={s.actions}>
-                  <Pressable
-                    onPress={toggleUsual}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: usual }}
-                    // Voice Control matches the label against what a person can
-                    // SEE, so the label has to be the visible word. The verb
-                    // moves to the hint (de: "Als Stammartikel speichern" put
-                    // the visible "Stammartikel" in the middle, so speaking it
-                    // matched nothing).
-                    accessibilityLabel={t('detail.usual')}
-                    accessibilityHint={
-                      usual
-                        ? t('detail.removeFromUsuals')
-                        : t('detail.saveAsUsual')
-                    }
-                    style={({ pressed }) => [
-                      s.actionBtn,
-                      usual ? s.usualBtnOn : s.usualBtn,
-                      pressed && s.pressed,
-                    ]}
-                  >
-                    <Star
-                      size={18}
-                      color={usual ? c.accent : c.fgMuted}
-                      strokeWidth={1.5}
-                      fill={usual ? c.accent : 'transparent'}
-                    />
-                    <Text
-                      style={[s.actionBtnText, usual && s.usualBtnTextOn]}
-                      numberOfLines={1}
+                  {!forKit ? (
+                    <Pressable
+                      onPress={toggleUsual}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: usual }}
+                      // Voice Control matches the label against what a person can
+                      // SEE, so the label has to be the visible word. The verb
+                      // moves to the hint (de: "Als Stammartikel speichern" put
+                      // the visible "Stammartikel" in the middle, so speaking it
+                      // matched nothing).
+                      accessibilityLabel={t('detail.usual')}
+                      accessibilityHint={
+                        usual
+                          ? t('detail.removeFromUsuals')
+                          : t('detail.saveAsUsual')
+                      }
+                      style={({ pressed }) => [
+                        s.actionBtn,
+                        usual ? s.usualBtnOn : s.usualBtn,
+                        pressed && s.pressed,
+                      ]}
                     >
-                      {t('detail.usual')}
-                    </Text>
-                  </Pressable>
+                      <Star
+                        size={18}
+                        color={usual ? c.accent : c.fgMuted}
+                        strokeWidth={1.5}
+                        fill={usual ? c.accent : 'transparent'}
+                      />
+                      <Text
+                        style={[s.actionBtnText, usual && s.usualBtnTextOn]}
+                        numberOfLines={1}
+                      >
+                        {t('detail.usual')}
+                      </Text>
+                    </Pressable>
+                  ) : null}
 
                   <Pressable
                     onPress={handleDelete}
                     accessibilityRole="button"
-                    accessibilityLabel={t('detail.remove')}
+                    accessibilityLabel={t(forKit ? 'common.delete' : 'detail.remove')}
                     style={({ pressed }) => [
                       s.actionBtn,
                       s.removeBtn,
@@ -382,7 +415,7 @@ export function useItemEditor(): {
                       style={[s.actionBtnText, s.removeBtnText]}
                       numberOfLines={1}
                     >
-                      {t('detail.remove')}
+                      {t(forKit ? 'common.delete' : 'detail.remove')}
                     </Text>
                   </Pressable>
                 </View>
@@ -471,6 +504,8 @@ function makeStyles(c: Colors) {
       minHeight: 84,
       textAlignVertical: 'top',
     },
+
+    noteHint: { ...ty.sm, fontFamily: fontFamily.sans, color: c.fgMuted, marginTop: space.s2 },
 
     qtyRow: {
       flexDirection: 'row',
