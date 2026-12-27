@@ -241,6 +241,10 @@ jobs:
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
+          # A new simulator shows Apple's "slide to type" tip over the keyboard the
+          # first time, and what the test types is lost. Mark the tip as seen.
+          xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences \
+            DidShowContinuousPathIntroduction -bool true
           xcrun simctl status_bar "$UDID" override \
             --time "9:41" \
             --batteryState charged --batteryLevel 100 \
