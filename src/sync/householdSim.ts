@@ -9,25 +9,35 @@
  * out of order, loses some live ones, and hears nothing from a phone that is
  * offline. What goes over the wire is sealed and opened as in real life.
  *
+ * Now and then an app is killed: what it saved is there, what it still had to
+ * send isn't sent. People also undo, bring back an exported file, and leave lists.
+ *
  * What is counted:
  *   lost       a kit that is gone from somewhere, though nobody took it away there
+ *   changed    a kit that isn't as people last left it: see kitLedger.ts
  *   crossed    a kit that this version sent to a list it was never on
- *   justYou    a kit that is one person's own, sent to anyone at all
+ *   justYou    a kit that is one person's own, sent to anyone at all, or what was
+ *              in a kit that has been taken off the list
  *   cameBack   a kit that is there again after it was deleted or moved away, though
  *              nobody else had changed it. Only counted among new phones: an old
  *              one can bring a kit back from another of its lists.
  *   disagree   phones on one list that show different things when all is quiet
- * An old phone keeps one pile of kits for all its lists. It passes every kit on
- * to all of them, and a deletion too. That can't be prevented, so it is counted
- * apart, as `passedOn` and `goneAlong`. What this version can prevent does count
- * as lost: whoever deletes a kit on one list, and has it on another list too,
- * keeps that one.
+ * An old phone keeps one pile of kits for all its lists. It passes every kit on to
+ * all of them (`passedOn`), and a deletion too. People on the other list then lose
+ * the kit. A phone of this version can't prevent that, unless it is on both lists
+ * and does the deleting: then it does count as lost. The rest is counted apart, as
+ * `lostToOld`. So are notes that somebody cleared on an old phone and that are
+ * there again (`noteBack`), and changes that stay behind in a kit that an old phone
+ * deleted without saying what it goes on as (`leftBehind`). A kit that shows twice
+ * after two people changed it at once (`twice`) has lost nothing: what one of the
+ * two lacks has to be in the other. All of these are in ARCHITECTURE.md.
  */
 
 import type { GroceryList } from '../data/list';
 import { kitKey, type Kit } from '../data/kit';
 import { rng } from './simHarness';
 import { makeFakeSqlite, type FakeSqlite } from '../store/fakeSqlite';
+import { makeLedger, sameContents, type Ledger } from './kitLedger';
 
 type Lists = typeof import('../store/lists').useListsStore;
 type Kits = typeof import('../store/kits').useKitsStore;
@@ -78,6 +88,10 @@ interface Phone {
   inbox: (() => void)[];
   /** Every list it was on while it was old. */
   piled: Set<string>;
+  /** What the Undo that is on screen would do. */
+  undo: (() => void) | null;
+  /** The kits in a file it exported once. */
+  file: Kit[];
 }
 
 export interface Options {
@@ -90,12 +104,26 @@ export interface Options {
 
 export interface Outcome {
   lost: string[];
+  changed: string[];
   crossed: string[];
   justYou: string[];
   cameBack: string[];
   disagree: string[];
   passedOn: number;
-  goneAlong: number;
+  /** Places where people lost a kit because an old phone took a deletion there. */
+  lostToOld: number;
+  noteBack: number;
+  /** Times a change to a kit stayed behind under its earlier id. */
+  leftBehind: number;
+  /** Times a kit shows twice on a list, as two kits (known limits). */
+  twice: number;
+  /** Names, items, amounts and notes compared with what people last did. */
+  fieldsChecked: number;
+  /** Kits that are just somebody's own, looked for at the end. */
+  mineChecked: number;
+  killed: number;
+  undone: number;
+  imported: number;
   /** Kits looked at when counting, so that 0 lost says something. */
   kitsChecked: number;
   deletionsChecked: number;
@@ -271,13 +299,15 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
   const chance = (p: number) => rand() < p;
 
   const out: Outcome = {
-    lost: [], crossed: [], justYou: [], cameBack: [], disagree: [], passedOn: 0, goneAlong: 0, kitsChecked: 0, deletionsChecked: 0, compared: 0, updates: 0, messages: 0, restless: false,
+    lost: [], changed: [], crossed: [], justYou: [], cameBack: [], disagree: [], passedOn: 0, lostToOld: 0, noteBack: 0, leftBehind: 0, twice: 0, fieldsChecked: 0, mineChecked: 0, killed: 0, undone: 0, imported: 0, kitsChecked: 0, deletionsChecked: 0, compared: 0, updates: 0, messages: 0, restless: false,
   };
   // Ids and keys too, so that a household can be run again exactly.
   Math.random = rng(seed + 1_000_000);
   now = START + seed * 1000;
   timers = [];
   let marks = 0;
+  let values = 0;
+  let ledger: Ledger = makeLedger();
 
   const box = new Map<string, Post>();
   const secrets: string[] = [];
@@ -291,10 +321,16 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
   const everRemoved = new Set<string>();
   /** The same by the kit's id, as [secret, id, mark, who]. */
   let deletions: [string, string, string, Phone][] = [];
+  /** `mark` + whose, for a kit that stayed when its list was deleted. When it is on
+   *  another list of theirs by the time the app looks, it stays only there. */
+  const leftWith = new Set<string>();
+  /** The same, for all that the app hadn't put in order. Whether those are there is
+   *  checked, and not what became of each. */
+  const loose = new Set<string>();
   /** `mark` + `secret` of a copy that has to survive a deletion elsewhere. */
   const spared = new Set<string>();
   const changedBy = new Map<string, Set<Phone>>();
-  /** `id` + `secret` of every kit that left a phone for a list. */
+  /** `mark` + `secret` of every kit that left a phone for a list. */
   const sent = new Set<string>();
   /** Lists that one old phone was on: it makes one pile of them. */
   let linked: Set<string>[] = [];
@@ -306,6 +342,8 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
   const secretsOf = (p: Phone) =>
     listsOf(p).flatMap((l) => (l.shareIdentity ? [l.shareIdentity.secret] : []));
   const keyOf = (p: Phone, k: Kit) => (p.app.old ? k.id : kitKey(k));
+  /** A place of its own for each person's just-you kits. */
+  const alone = (p: Phone) => `${p.name} alone`;
   const secretOf = (p: Phone, k: Kit) =>
     listsOf(p).find((l) => k.place !== undefined && l.id === k.place)?.shareIdentity?.secret;
   const together = (secret: string): Set<string> => {
@@ -320,6 +358,39 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
       }
     }
     return all;
+  };
+  /** Where a kit is: one place, or on an old phone every list it is on. */
+  const spotsOf = (p: Phone, k: Kit): string[] => {
+    const where = p.app.old ? secretsOf(p) : [secretOf(p, k)].filter((s) => s !== undefined);
+    return where.length > 0 ? where : [alone(p)];
+  };
+  const kitsOf = (p: Phone) => live(p.app.kits.getState().kits);
+  /** A kit has just been put in these places, as it is. */
+  const putAt = (kit: Kit, where: string[]) => {
+    const mark = markOf(kit);
+    if (!mark) return;
+    for (const spot of where) {
+      allow(mark, spot);
+      removed.delete(`${mark} ${spot}`);
+      leftWith.delete(`${mark} ${spot}`);
+      if (spot.endsWith(' alone')) ledger.startAgain(mark, spot, kit.id);
+      ledger.put(mark, kit, spot);
+    }
+  };
+  /** A kit whose list was deleted here is just theirs from now on. */
+  const stays = (p: Phone, mark: string) => {
+    allow(mark, alone(p));
+    removed.delete(`${mark} ${alone(p)}`);
+    leftWith.add(`${mark} ${alone(p)}`);
+    loose.add(`${mark} ${alone(p)}`);
+  };
+  /** Somebody changes a kit: note what is different afterwards. */
+  const change = (p: Phone, key: string, work: () => void) => {
+    const before = p.app.kits.getState().getKit(key);
+    const mark = before && markOf(before);
+    work();
+    const after = p.app.kits.getState().getKit(key);
+    if (before && after && mark) ledger.change(mark, before, after, spotsOf(p, after), p.name, p.app.old);
   };
   const allow = (mark: string, secret: string) => {
     if (!allowed.has(mark)) allowed.set(mark, new Set());
@@ -340,6 +411,7 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
           everRemoved.add(`${mark} ${s}`);
         }
         allow(mark, s);
+        if (k.deletedAt == null) ledger.put(mark, k, s, p.name);
       }
     }
   };
@@ -352,13 +424,19 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     const message = text ? JSON.parse(text) : null;
     if (message?._sync !== 'kits') return;
     for (const kit of message.kits as Kit[]) {
+      if (kit.deletedAt != null && !p.app.old) {
+        if (kit.name || kit.items.length > 0) out.justYou.push(`${p.name} sent what was in ${kit.id}, which is deleted`);
+        continue;
+      }
       const mark = markOf(kit) ?? '?';
-      if (kit.deletedAt == null) sent.add(`${kit.id} ${secret}`);
+      if (kit.deletedAt == null) sent.add(`${mark} ${secret}`);
       if (p.app.old) continue;
       const say = `${p.name} sent ${mark} to list ${secrets.indexOf(secret)}`;
       if ('place' in kit) out.crossed.push(`${say} with its place`);
       const lists = allowed.get(mark);
-      const isHere = p.app.kits.getState().kits.some((k) => k.id === kit.id && secretOf(p, k) === secret);
+      // What goes out last from a list that was deleted here isn't here any more.
+      const left = !secretsOf(p).includes(secret);
+      const isHere = left || p.app.kits.getState().kits.some((k) => k.id === kit.id && secretOf(p, k) === secret);
       if (!lists || !isHere) out.justYou.push(say);
       else if (!lists.has(secret)) {
         if ([...together(secret)].some((s) => lists.has(s))) out.passedOn++;
@@ -372,6 +450,7 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     if (!phone.online || phone.subs.get(channel) !== sub) return;
     out.messages++;
     inspect(phone, channel, ct);
+    if (slot === 'kits') ledger.wentOut(phone.name, channelName.get(channel)!);
     const post: Post = { channel, from: author, slot: slot ?? '', ct, at: now };
     if (slot) box.set(`${channel}|${author}|${slot}`, post);
     for (const other of phones) {
@@ -438,7 +517,11 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
           if (p.online) timers.push({ id: nextTimer++, at: now + 20, phone: null, fn: () => p.subs.get(channel) === sub && p.online && connect(sub) });
         },
         publish: (ct) => send(sub, ct, null),
-        publishStored: (ct, slot) => send(sub, ct, slot),
+        publishStored: (ct: string, slot: string, onAccepted?: () => void) => {
+          send(sub, ct, slot);
+          if (!onAccepted || !p.online) return;
+          timers.push({ id: nextTimer++, at: now + 30, phone: p, fn: () => p.online && p.subs.get(channel) === sub && onAccepted() });
+        },
         close: () => {
           if (p.subs.get(channel) === sub) p.subs.delete(channel);
         },
@@ -450,10 +533,14 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     oldPile(p);
   }
 
-  async function close(p: Phone): Promise<void> {
+  async function close(p: Phone, kill = false): Promise<void> {
     active = p;
-    p.app.engine.flushSyncEngine();
-    await Promise.all([p.app.lists.getState().flushPending(), p.app.kits.getState().flushPending()]);
+    p.undo = null;
+    if (kill) out.killed++;
+    else {
+      p.app.engine.flushSyncEngine();
+      await Promise.all([p.app.lists.getState().flushPending(), p.app.kits.getState().flushPending()]);
+    }
     p.app.engine.stopSyncEngine();
     await settled();
     active = null;
@@ -475,6 +562,7 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
   async function update(p: Phone): Promise<void> {
     await close(p);
     const before = placesOf(p);
+    const kitsBefore = kitsOf(p);
     p.app = appFor(p.slot, false);
     await open(p);
     out.updates++;
@@ -490,12 +578,26 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
         if (!before.get(mark)?.has(secret)) out.crossed.push(`${p.name} put ${mark} somewhere new on update day`);
       }
     }
+    for (const kit of kitsBefore) {
+      const copies = kitsOf(p).filter((k) => k.id === kit.id);
+      if (copies.some((k) => !sameContents(kit, k))) out.changed.push(`${p.name} changed ${markOf(kit)} on update day`);
+      // Not put there by anyone: a deletion that is still on its way stands.
+      for (const k of copies) {
+        for (const spot of spotsOf(p, k)) {
+          if (spot === alone(p)) putAt(k, [spot]);
+          else ledger.put(markOf(k) ?? '', k, spot);
+        }
+      }
+    }
   }
 
   // --- what people do -------------------------------------------------------
 
   const NAMES = ['Milk', 'Eggs', 'Flour', 'Salsa', 'Rice'];
   const NOTES = ['500 g', 'the big one', 'for Ana', ''];
+  /** Mostly something nobody has written before, so that it can be told apart. */
+  const aNote = () => (chance(0.3) ? '' : `note ${values++}`);
+  const anAmount = () => 1 + (values++ % 98);
 
   function newKit(p: Phone): void {
     const { kits } = p.app;
@@ -504,23 +606,49 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     kits.getState().addKitItem(key, mark, 'en', 'Other');
     kits.getState().addKitItem(key, pick(NAMES)!, 'en', 'Pantry');
     if (p.app.old) oldPile(p);
-    else {
-      const secret = secretOf(p, kits.getState().getKit(key)!);
-      if (secret) allow(mark, secret);
-    }
+    else putAt(kits.getState().getKit(key)!, spotsOf(p, kits.getState().getKit(key)!));
   }
 
-  function taken(p: Phone, kit: Kit, where: string[]): void {
+  /** `kit` is about to be taken away from here. Returns what to call afterwards. */
+  function taken(p: Phone, kit: Kit, where: string[]): () => void {
     const mark = markOf(kit) ?? '';
-    const twins = live(p.app.kits.getState().kits).filter((k) => k.id === kit.id && k !== kit);
-    for (const secret of where.length > 0 && secrets.includes(where[0]) ? secrets : []) {
+    const twins = p.app.old ? [] : kitsOf(p).filter((k) => k.id === kit.id && k !== kit);
+    for (const secret of secrets.includes(where[0]) ? secrets : []) {
       spared.delete(`${mark} ${secret}`);
-      if (!p.app.old && twins.some((k) => secretOf(p, k) === secret)) spared.add(`${mark} ${secret}`);
+      if (twins.some((k) => secretOf(p, k) === secret)) spared.add(`${mark} ${secret}`);
     }
     for (const secret of where) {
       removed.add(`${mark} ${secret}`);
       everRemoved.add(`${mark} ${secret}`);
       deletions.push([secret, kit.id, mark, p]);
+      ledger.takenAway(secret, kit.id, p.name);
+    }
+    return () => {
+      // Copies elsewhere may go on under a new id.
+      for (const twin of twins) {
+        const now = p.app.kits.getState().kits.find((k) => k.place === twin.place && k.id === twin.id);
+        if (now?.deletedAt == null) continue;
+        const next = kitsOf(p).filter((k) => k.place === twin.place && markOf(k) === mark && sameContents(k, twin));
+        if (next.length === 0) out.lost.push(`${p.name} deleted ${mark}, and its copy elsewhere is gone or changed`);
+        next.forEach((k) => ledger.goesOnAs(spotsOf(p, k)[0], twin.id, k.id));
+      }
+    };
+  }
+
+  function undoDeletion(p: Phone, kit: Kit, where: string[]): void {
+    const mark = markOf(kit) ?? '';
+    const K = p.app.kits.getState();
+    if (!K.restoreKit(keyOf(p, kit))) return;
+    const back = p.app.kits.getState().getKit(keyOf(p, kit));
+    if (!back || back.deletedAt != null) out.lost.push(`${p.name} undid deleting ${mark}, and it isn't back`);
+    deletions = deletions.filter(([, id, , by]) => id !== kit.id || by !== p);
+    // They may have left the list in between: then it is back as just theirs.
+    const spots = back ? spotsOf(p, back) : where;
+    if (back && !where.includes(spots[0])) stays(p, mark);
+    for (const secret of where.filter((s) => spots.includes(s))) {
+      ledger.putBack(secret, kit.id, p.name);
+      // Unless somebody else deleted it as well.
+      if (!deletions.some(([s, id]) => s === secret && id === kit.id)) removed.delete(`${mark} ${secret}`);
     }
   }
 
@@ -531,43 +659,80 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     const key = keyOf(p, kit);
     const mark = markOf(kit);
     const item = pick(live(kit.items).filter((it) => !it.name.startsWith('#')));
-    const here = p.app.old ? secretsOf(p) : [secretOf(p, kit)].filter((s) => s !== undefined);
+    const here = spotsOf(p, kit);
     const what = rand();
     if (mark) changedBy.set(mark, (changedBy.get(mark) ?? new Set()).add(p));
-    if (what < 0.2) K.addKitItem(key, pick(NAMES)!, 'en', 'Pantry');
-    else if (what < 0.32 && item) K.setKitItemQuantity(key, item.id, 1 + Math.floor(rand() * 9));
-    else if (what < 0.42) K.renameKit(key, `Kit ${Math.floor(rand() * 50)}`);
-    else if (what < 0.5 && item) K.deleteKitItem(key, item.id);
-    else if (what < 0.58) {
+    if (what < 0.15) change(p, key, () => K.addKitItem(key, pick(NAMES)!, 'en', 'Pantry'));
+    else if (what < 0.28 && item) change(p, key, () => K.setKitItemQuantity(key, item.id, anAmount()));
+    else if (what < 0.36) change(p, key, () => K.renameKit(key, `Kit ${values++}`));
+    else if (what < 0.4 && item) change(p, key, () => K.setKitItemName(key, item.id, `${pick(NAMES)} ${values++}`));
+    else if (what < 0.48 && item) {
+      change(p, key, () => K.deleteKitItem(key, item.id));
+      p.undo = () => {
+        change(p, key, () => p.app.kits.getState().restoreKitItems(key, [item]));
+        const back = p.app.kits.getState().getKit(key)?.items.find((it) => it.id === item.id);
+        if (back && back.deletedAt != null) out.lost.push(`${p.name} undid deleting an item of ${mark}, and it isn't back`);
+      };
+    } else if (what < 0.54) {
       const copy = K.duplicateKit(key);
       // A copy is a kit of its own, so it gets a mark of its own.
       if (copy) {
         const its = `#${marks++}`;
-        const old = p.app.kits.getState().getKit(copy)!.items.find((it) => it.name.startsWith('#'))!;
-        p.app.kits.getState().setKitItemName(copy, old.id, its);
+        const made = p.app.kits.getState().getKit(copy)!;
+        if (!sameContents({ ...made, name: kit.name }, kit)) out.changed.push(`${p.name} copied ${mark}, and the copy is different`);
+        p.app.kits.getState().setKitItemName(copy, made.items.find((it) => it.name.startsWith('#'))!.id, its);
         if (p.app.old) oldPile(p);
-        else {
-          const secret = secretOf(p, p.app.kits.getState().getKit(copy)!);
-          if (secret) allow(its, secret);
-        }
+        else putAt(p.app.kits.getState().getKit(copy)!, spotsOf(p, made));
       }
-    } else if (what < 0.68) {
-      taken(p, kit, here.length > 0 ? here : [`${p.name} alone`]);
+    } else if (what < 0.64) {
+      const after = taken(p, kit, here);
       K.deleteKit(key);
-    } else if (!p.app.old && what < 0.8) {
-      const lists = listsOf(p).filter((l) => l.shareIdentity);
-      const to = pick([...lists.map((l) => l.id), '']) ?? '';
-      const secret = lists.find((l) => l.id === to)?.shareIdentity?.secret;
-      // Putting a kit where it is already changes nothing.
-      if (mark && secret && secret !== here[0]) {
-        allow(mark, secret);
-        removed.delete(`${mark} ${secret}`);
-      }
-      if (secret !== here[0]) taken(p, kit, here.length > 0 ? here : [`${p.name} alone`]);
-      const moved = K.moveKit(key, to);
-      if (moved === null || !p.app.kits.getState().getKit(moved)) out.lost.push(`${p.name} moved ${mark} and it was gone`);
-      if (!secret && mark) removed.delete(`${mark} ${p.name} alone`);
-    } else if (!p.app.old && item) K.setKitItemNote(key, item.id, pick(NOTES)!);
+      after();
+      if (!p.app.old) p.undo = () => undoDeletion(p, kit, here);
+    } else if (!p.app.old && what < 0.78) moveIt(p, kit, here);
+    else if (!p.app.old && item) change(p, key, () => K.setKitItemNote(key, item.id, aNote()));
+  }
+
+  function moveIt(p: Phone, kit: Kit, here: string[]): void {
+    const K = p.app.kits.getState();
+    const mark = markOf(kit);
+    const lists = listsOf(p).filter((l) => l.shareIdentity);
+    const to = pick([...lists.map((l) => l.id), '']) ?? '';
+    const secret = lists.find((l) => l.id === to)?.shareIdentity?.secret ?? alone(p);
+    // Putting a kit where it is already changes nothing.
+    const after = secret === here[0] ? () => {} : taken(p, kit, here);
+    const before = K.kits;
+    const key = K.moveKit(keyOf(p, kit), to);
+    const moved = key === null ? undefined : p.app.kits.getState().getKit(key);
+    after();
+    if (!moved || moved.deletedAt != null) out.lost.push(`${p.name} moved ${mark} and it was gone`);
+    else if (!sameContents(moved, kit)) out.changed.push(`${p.name} moved ${mark} and it was different`);
+    // The same kit was there already: then nothing new was put there.
+    else if (!before.some((k) => k.id === moved.id && k.place === moved.place)) putAt(moved, [secret]);
+  }
+
+  /** Bring back the kits from a file, some of which may still be here. */
+  function importFile(p: Phone): void {
+    if (p.app.old) return;
+    if (p.file.length === 0 || chance(0.3)) {
+      p.file = kitsOf(p).map((k) => ({ ...k, items: live(k.items) }));
+      return;
+    }
+    const before = new Set(kitsOf(p));
+    p.app.kits.getState().importKits(p.file);
+    out.imported++;
+    const now = kitsOf(p);
+    for (const kit of p.file) {
+      const back = now.some((k) => sameContents({ ...k, name: '' }, { ...kit, name: '' }));
+      if (!back) out.lost.push(`${p.name} imported ${markOf(kit)} and it isn't there`);
+    }
+    // Each is a new kit, so it gets a mark of its own.
+    for (const kit of now.filter((k) => !before.has(k))) {
+      const mark = kit.items.find((it) => it.name.startsWith('#'));
+      if (mark) p.app.kits.getState().setKitItemName(keyOf(p, kit), mark.id, `#${marks++}`);
+      const named = p.app.kits.getState().getKit(keyOf(p, kit))!;
+      putAt(named, spotsOf(p, named));
+    }
   }
 
   function touchList(p: Phone): void {
@@ -612,27 +777,54 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     if (!list) return;
     const { secret } = list.shareIdentity!;
     const before = placesOf(p);
-    const wentOut = new Set(
-      live(p.app.kits.getState().kits).filter((k) => sent.has(`${k.id} ${secret}`)).map(markOf)
-    );
+    const kitsBefore = kitsOf(p);
     p.app.lists.getState().deleteList(list.id);
     const after = placesOf(p);
-    // What it deleted there may not have been sent yet, and won't be now.
-    deletions = deletions.filter(([s, , , by]) => s !== secret || by !== p);
+    if (p.app.old) {
+      // What it did there may not have been sent yet, and won't be now. A phone
+      // of this version still sends it.
+      deletions = deletions.filter(([s, , , by]) => s !== secret || by !== p);
+      ledger.leftUnsent(p.name, secret);
+    }
     before.forEach((where, mark) => {
       out.kitsChecked++;
       if (!after.has(mark)) out.lost.push(`${p.name} lost ${mark} by leaving a list`);
       // One that never went out from there leaves with its owner.
-      if (where.has(secret) && !wentOut.has(mark)) removed.add(`${mark} ${secret}`);
+      if (p.app.old && where.has(secret) && !sent.has(`${mark} ${secret}`)) removed.add(`${mark} ${secret}`);
     });
+    if (p.app.old) return;
+    const theirs = kitsBefore.filter((k) => k.place === list.id);
+    // Often they look at these kits next, and the app puts them in order then.
+    // Otherwise it does so later, when some may have changed.
+    // (With no list left it always waits for the next launch.)
+    const looks = chance(0.7) && listsOf(p).length > 0;
+    if (looks) p.app.kits.getState().moveKit('any other kit', '');
+    for (const kit of theirs) {
+      const mark = markOf(kit);
+      const same = kitsOf(p).filter((k) => sameContents(k, kit));
+      if (same.length === 0) out.changed.push(`${p.name} changed ${mark} by leaving a list`);
+      // One that is on another of their lists too stays there only.
+      if (!mark || same.some((k) => secretOf(p, k))) continue;
+      if (looks) same.filter((k) => !kitsBefore.includes(k)).forEach((k) => putAt(k, [alone(p)]));
+      else stays(p, mark);
+    }
+    if (!looks) theirs.forEach((k) => loose.add(`${markOf(k)} ${alone(p)}`));
   }
 
   async function act(p: Phone): Promise<void> {
+    if (p.undo && chance(0.6)) {
+      const { undo } = p;
+      p.undo = null;
+      out.undone++;
+      return as(p, undo);
+    }
+    if (chance(0.5)) p.undo = null;
     const what = rand();
     if (what < 0.3) as(p, () => touchKit(p));
     else if (what < 0.62) as(p, () => touchList(p));
     else if (what < 0.7) as(p, () => share(p));
     else if (what < 0.72) as(p, () => leave(p));
+    else if (what < 0.74) as(p, () => importFile(p));
     else if (what < 0.84) {
       p.online = !p.online;
       if (p.online) for (const sub of [...p.subs.values()]) connect(sub);
@@ -641,7 +833,7 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
         as(p, () => p.subs.forEach((s) => s.onStatus(0)));
       }
     } else if (what < 0.88) {
-      await close(p);
+      await close(p, chance(0.5));
       await open(p);
     } else if (p.app.old && mix === 'updating') await update(p);
   }
@@ -653,7 +845,8 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     const old = mix !== 'mixed' || i === 0 || (i > 1 && chance(0.5));
     const p: Phone = {
       name: `phone ${i}`, slot: i, app: appFor(i, old), disk: makeFakeSqlite({ immediate: true }),
-      skew: Math.floor((rand() - 0.5) * 120_000), online: true, subs: new Map(), inbox: [], piled: new Set(),
+      // Most clocks are off by up to a minute, some by hours.
+      skew: Math.floor((rand() - 0.5) * (chance(0.15) ? 22 * 3_600_000 : 120_000)), online: true, subs: new Map(), inbox: [], piled: new Set(), undo: null, file: [],
     };
     phones.push(p);
     await open(p);
@@ -680,13 +873,20 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     everRemoved.clear();
     changedBy.clear();
     deletions = [];
-    phones.forEach((p) => placesOf(p).forEach((where, mark) => where.forEach((s) => s && allow(mark, s))));
+    ledger = makeLedger();
+    spared.clear();
+    phones.forEach((p) => kitsOf(p).forEach((k) => putAt(k, spotsOf(p, k))));
   }
 
   for (let step = 0; step < steps; step++) {
     pass(rand() * 1500);
     for (const p of phones) while (p.inbox.length > 0 && chance(0.6)) read(p);
-    await act(pick(phones)!);
+    const p = pick(phones)!;
+    await act(p);
+    // What was being saved is saved, on this phone's clock.
+    active = p;
+    await settled();
+    active = null;
   }
 
   // Everyone comes online and stops touching their phone.
@@ -706,6 +906,23 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
   await settled();
 
   // --- what is left ---------------------------------------------------------
+
+  function checkContents(p: Phone, spot: string): void {
+    const kits = new Map<string, Kit[]>();
+    for (const k of kitsOf(p).filter((one) => spotsOf(p, one).includes(spot))) {
+      const mark = markOf(k);
+      if (mark) kits.set(mark, [...(kits.get(mark) ?? []), k]);
+    }
+    for (const [mark, theirs] of kits) {
+      if (loose.has(`${mark} ${spot}`)) continue;
+      const found = ledger.check(mark, theirs, spot, together(spot));
+      out.fieldsChecked += found.checked;
+      out.noteBack += found.noteBack;
+      out.leftBehind += found.leftBehind;
+      if (found.twice) out.twice++;
+      out.changed.push(...found.wrong.map((w) => `${mark} on ${secrets.includes(spot) ? `list ${secrets.indexOf(spot)} on ${p.name}` : p.name}: ${w}`));
+    }
+  }
 
   for (const secret of secrets) {
     const on = phones.filter((p) => secretsOf(p).includes(secret));
@@ -730,10 +947,11 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
         out.kitsChecked++;
         if (placesOf(p).get(mark)?.has(secret)) continue;
         const along = [...together(secret)].some((s) => s !== secret && everRemoved.has(`${mark} ${s}`));
-        if (along && !spared.has(`${mark} ${secret}`)) out.goneAlong++;
+        if (along && !spared.has(`${mark} ${secret}`)) out.lostToOld++;
         else out.lost.push(`${mark} is not on list ${n} on ${p.name}`);
       }
     }
+    for (const p of on) checkContents(p, secret);
     for (const [there, id, mark, by] of deletions) {
       if (mix !== 'new' || there !== secret || [...(changedBy.get(mark) ?? [])].some((p) => p !== by)) continue;
       out.deletionsChecked++;
@@ -742,6 +960,18 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
         if (back) out.cameBack.push(`${mark} is on list ${n} again on ${p.name}`);
       }
     }
+  }
+  // And what is just somebody's own.
+  for (const p of phones.filter((one) => !one.app.old)) {
+    const here = new Set(kitsOf(p).filter((k) => spotsOf(p, k)[0] === alone(p)).map(markOf));
+    for (const [mark, spots] of allowed) {
+      if (!spots.has(alone(p)) || removed.has(`${mark} ${alone(p)}`)) continue;
+      out.mineChecked++;
+      if (here.has(mark)) continue;
+      const onList = secretsOf(p).some((s) => placesOf(p).get(mark)?.has(s) || (spots.has(s) && everRemoved.has(`${mark} ${s}`)));
+      if (!onList || !leftWith.has(`${mark} ${alone(p)}`)) out.lost.push(`${mark}, which is just theirs, is gone on ${p.name}`);
+    }
+    checkContents(p, alone(p));
   }
   for (const p of phones) await close(p);
   timers = [];

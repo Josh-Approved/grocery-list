@@ -23,20 +23,23 @@ afterAll(() => restore());
 
 async function households(mix: Options['mix']): Promise<Outcome & { runs: number }> {
   const all: Outcome & { runs: number } = {
-    runs: 0, lost: [], crossed: [], justYou: [], cameBack: [], disagree: [], passedOn: 0, goneAlong: 0, kitsChecked: 0, deletionsChecked: 0, compared: 0, updates: 0, messages: 0, restless: false,
+    runs: 0, lost: [], changed: [], crossed: [], justYou: [], cameBack: [], disagree: [], passedOn: 0, lostToOld: 0, noteBack: 0, leftBehind: 0, twice: 0, fieldsChecked: 0, mineChecked: 0, killed: 0, undone: 0, imported: 0, kitsChecked: 0, deletionsChecked: 0, compared: 0, updates: 0, messages: 0, restless: false,
   };
   for (let seed = FIRST; seed < FIRST + RUNS; seed++) {
     const one = await runHousehold({ seed, mix });
     all.runs++;
-    for (const k of ['lost', 'crossed', 'justYou', 'cameBack', 'disagree'] as const) all[k].push(...one[k].map((s) => `[${seed}] ${s}`));
-    for (const k of ['passedOn', 'goneAlong', 'kitsChecked', 'deletionsChecked', 'compared', 'updates', 'messages'] as const) all[k] += one[k];
+    for (const k of ['lost', 'changed', 'crossed', 'justYou', 'cameBack', 'disagree'] as const) all[k].push(...one[k].map((s) => `[${seed}] ${s}`));
+    for (const k of ['passedOn', 'lostToOld', 'noteBack', 'leftBehind', 'twice', 'fieldsChecked', 'mineChecked', 'killed', 'undone', 'imported', 'kitsChecked', 'deletionsChecked', 'compared', 'updates', 'messages'] as const) all[k] += one[k];
     all.restless ||= one.restless;
   }
   if (process.env.SIM_RUNS) {
     process.stderr.write(
-      `\n${mix}: ${all.runs} households, ${all.updates} updates, ${all.messages} messages, ${all.kitsChecked} kit places checked, ${all.compared} lists compared, ` +
-        `lost ${all.lost.length}, crossed ${all.crossed.length}, just-you sent ${all.justYou.length}, came back ${all.cameBack.length} of ${all.deletionsChecked}, ` +
-        `disagree ${all.disagree.length}, old phones passed on ${all.passedOn} and took along ${all.goneAlong}\n`
+      `\n${mix}: ${all.runs} households, ${all.updates} updates, ${all.killed} apps killed, ${all.undone} undone, ${all.imported} imports, ${all.messages} messages\n` +
+        `  checked: ${all.kitsChecked} kit places, ${all.mineChecked} just-you kits, ${all.fieldsChecked} names, items and notes, ${all.compared} lists between phones\n` +
+        `  lost ${all.lost.length}, changed ${all.changed.length}, crossed ${all.crossed.length}, just-you sent ${all.justYou.length}, came back ${all.cameBack.length} of ${all.deletionsChecked}, disagree ${all.disagree.length}\n` +
+        `  because of phones on 1.0.15, and not to be prevented here: ${all.lostToOld} times a kit was lost from a list by a deletion on another, ${all.noteBack} times a cleared note came back, ${all.leftBehind} changes stayed behind in a deleted kit, ${all.passedOn} kits passed on\n` +
+        `  known limit: ${all.twice} times a kit shows twice after two people changed it at once\n` +
+        (['lost', 'changed', 'crossed', 'justYou', 'cameBack', 'disagree'] as const).flatMap((k) => all[k].slice(0, 12).map((x) => `  ${k}: ${x}\n`)).join('')
     );
   }
   return all;
@@ -47,9 +50,12 @@ test.each<Options['mix']>(['new', 'mixed', 'updating'])(
   async (mix) => {
     const all = await households(mix);
     expect(all.kitsChecked).toBeGreaterThan(RUNS);
+    expect(all.fieldsChecked).toBeGreaterThan(RUNS);
+    expect(all.mineChecked).toBeGreaterThan(RUNS / 10);
     expect(all.compared).toBeGreaterThan(RUNS / 3);
     expect(all.messages).toBeGreaterThan(RUNS * 10);
     expect(all.lost.slice(0, 5)).toEqual([]);
+    expect(all.changed.slice(0, 5)).toEqual([]);
     expect(all.crossed.slice(0, 5)).toEqual([]);
     expect(all.justYou.slice(0, 5)).toEqual([]);
     expect(all.cameBack.slice(0, 5)).toEqual([]);

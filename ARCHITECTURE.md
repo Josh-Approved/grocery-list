@@ -166,6 +166,9 @@ each under the same id.
 - A note cleared on 1.0.15 can come back if a later version changed the same item
   meanwhile. That phone doesn't say when a note was cleared, and guessing could
   drop a note somebody wrote.
+- A 1.0.15 phone on two lists takes a deletion along from one to the other. If that
+  kit had just been given a new id, that phone leaves the new id out, and a change
+  made to the kit in the same moment can stay behind with the deleted one.
 - Deleted kits are kept for good, on the phone and in what is sent.
 
 ### Notes
@@ -272,8 +275,11 @@ npm test           # Jest: the sync trust core lives in src/sync/__tests__
 The trust core (the CRDT merge, the clock, and a property fuzzer that throws
 random skew/offline/restart/loss at 2–3 simulated devices and asserts
 convergence) is in `src/sync/__tests__`. `householdSim.test.ts` runs households
-of this version and the real 1.0.15 code (`qa/compat/phone-1.0.15`) together;
-`SIM_RUNS=2000` makes it a long run and prints what it counted. If you change
+of this version and the real 1.0.15 code (`qa/compat/phone-1.0.15`) together.
+Afterwards every kit has to be where people left it, with the name, items,
+amounts and notes that somebody last gave it (`kitLedger.ts`); `SIM_RUNS=2000`
+makes it a long run and prints what it counted. To write a test about a few
+phones step by step, use `testPhones.ts`. If you change
 anything in `src/sync` or `src/store`, those tests are the first gate. Type-check
 with `npx tsc --noEmit`.
 
