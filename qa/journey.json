@@ -84,6 +84,12 @@
       "timeout": 10000
     },
     {
+      "tap": "@show-code"
+    },
+    {
+      "wait": 1000
+    },
+    {
       "screenshot": "share"
     }
   ],
@@ -310,6 +316,12 @@
       {
         "waitFor": "@share-lead",
         "timeout": 10000
+      },
+      {
+        "tap": "@show-code"
+      },
+      {
+        "wait": 1000
       },
       {
         "hold": 5000

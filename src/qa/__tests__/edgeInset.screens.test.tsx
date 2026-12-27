@@ -154,6 +154,9 @@ import KitDetailScreen from '../../screens/KitDetailScreen';
 import ReorderAislesScreen from '../../screens/ReorderAislesScreen';
 import ShareScreen from '../../screens/ShareScreen';
 import SettingsScreen from '../../screens/SettingsScreen';
+import WhatsNewScreen from '../../screens/WhatsNewScreen';
+import { useKitPlaceSheet } from '../../components/KitPlaceSheet';
+import { makeShareIdentity } from '../../sync/share';
 import Credits from '../../components/Credits';
 import AddItemsSheet from '../../components/AddItemsSheet';
 import AddIngredientsSheet from '../../components/AddIngredientsSheet';
@@ -288,6 +291,21 @@ function ItemEditorOpen() {
   return editor.element;
 }
 
+function KitItemEditorOpen() {
+  const editor = useItemEditor();
+  useEffect(() => {
+    const kit = useKitsStore.getState().kits.find((k) => k.id === kitId)!;
+    editor.open({ kitKey: kitId, itemId: kit.items[0].id, onRemove: noop });
+  }, []);
+  return editor.element;
+}
+
+function PlaceSheetOpen() {
+  const places = useKitPlaceSheet();
+  useEffect(() => places.open(kitId), []);
+  return places.element;
+}
+
 function ActionMenuOpen() {
   const menu = useActionMenu();
   useEffect(() => {
@@ -385,6 +403,47 @@ describe("edge-inset audit — this app's screens", () => {
     expect(
       await auditScreen(<ShareScreen navigation={navigation} route={route('Share', { listId: shop.id })} />)
     ).toEqual([]);
+  });
+
+  describe('with a list that is really shared', () => {
+    beforeEach(() => {
+      shop.shareIdentity = makeShareIdentity();
+      useListsStore.setState({ lists: [shop, party] });
+    });
+
+    it('Share a list, once shared', async () => {
+      expect(
+        await auditScreen(<ShareScreen navigation={navigation} route={route('Share', { listId: shop.id })} />, {
+          readyText: 'On this list',
+        })
+      ).toEqual([]);
+    });
+
+    it("One list's kits", async () => {
+      const [first, ...rest] = useKitsStore.getState().kits;
+      useKitsStore.setState({ kits: [{ ...first, place: shop.id }, ...rest] });
+      expect(
+        await auditScreen(<KitsHomeScreen navigation={navigation} route={route('ListKits', { listId: shop.id })} />, {
+          readyText: 'Weeknight pasta',
+        })
+      ).toEqual([]);
+    });
+
+    it('What changed', async () => {
+      expect(
+        await auditScreen(<WhatsNewScreen navigation={navigation} route={route('WhatsNew', { kind: 'one' })} />, {
+          readyText: 'Got it',
+        })
+      ).toEqual([]);
+    });
+
+    it('Who has this kit?', async () => {
+      expect(await auditScreen(<PlaceSheetOpen />, { readyText: 'Who has this kit?' })).toEqual([]);
+    });
+  });
+
+  it('Kit item editor', async () => {
+    expect(await auditScreen(<KitItemEditorOpen />, { readyText: 'Edit item' })).toEqual([]);
   });
 
   it('Acknowledgements', async () => {

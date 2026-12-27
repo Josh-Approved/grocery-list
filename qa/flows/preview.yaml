@@ -71,8 +71,13 @@ appId: com.joshapproved.grocerylist
     text: "Share this list"
     retryTapIfNoChange: true
 - extendedWaitUntil:
-    visible: { text: "Anyone with this can see and edit.*" }
+    visible: { text: "Anyone with this link can see and edit.*" }
     timeout: 10000
+- tapOn:
+    text: "Show the code"
+    retryTapIfNoChange: true
+- waitForAnimationToEnd:
+    timeout: 1000
 - extendedWaitUntil:
     visible: { text: "__ja_hold_never_matches__" }
     timeout: 5000

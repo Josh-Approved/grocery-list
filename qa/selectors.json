@@ -33,8 +33,12 @@
       "note": "the List-detail header share button (a11y detail.shareThis on an unshared list). Full-match is unique while on the detail screen; the Share screen's identical title only exists after the tap."
     },
     "share-lead": {
-      "text": "Anyone with this can see and edit.*",
+      "text": "Anyone with this link can see and edit.*",
       "note": "the Share screen lead line (share.leadBefore + list name + share.leadAfter merge into one text node). Unique to the Share screen, so waiting on it proves the navigation landed before the share screenshot."
+    },
+    "show-code": {
+      "text": "Show the code",
+      "note": "the Share screen button on a list that isn't shared yet (share.showCode). Opening the screen shares nothing, so the QR code appears after this tap."
     },
     "sheet-tab-kits": {
       "testID": "addSheetTab-kits",

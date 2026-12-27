@@ -146,6 +146,9 @@ millisecond on, because versions up to 1.0.15 go by that date alone.
 A link or a scanned code only leads to a question (`navigation/invites.ts`,
 `JoinListScreen`). `joinShared` runs when the person says yes, and not before.
 
+The other side is the same: opening a list's share screen shares nothing.
+`shareList` runs on Send link, Copy or Show the code.
+
 ### What relays can see
 
 A relay can't open a message, but it does see the phone's internet address, when
