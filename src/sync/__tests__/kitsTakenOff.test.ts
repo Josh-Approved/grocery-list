@@ -156,3 +156,30 @@ test('changed under its old id while it got a new one: the change is on the list
   }
   expect(at(ben, 'Work').map((k) => k.name).sort()).toEqual(keys.map((_, n) => `Tacos ${n}`));
 });
+
+test('changed just before that, and heard of just after: the change is on the list, with a phone on 1.0.15 on both', async () => {
+  const w = new World();
+  const ana = await w.phone('ana', { old: true });
+  const ben = await w.phone('ben');
+  const cam = await w.phone('cam', { old: true });
+  const home = share(ana, 'Home');
+  const work = share(ana, 'Work');
+  join(cam, home);
+  join(cam, work);
+  join(ben, work);
+  kitOn(ana, 'Tacos');
+  await w.pass();
+  await ana.update();
+  await w.pass();
+  ben.offline();
+  ben.do(() => ben.K.setKitItemQuantity(ben.key(at(ben, 'Work')[0]), at(ben, 'Work')[0].items[0].id, 4));
+  await w.pass(5000);
+  takeOff(ana, 'Home', 'Tacos');
+  await w.pass();
+  ben.back();
+  await w.pass();
+  for (const p of [ana, ben, cam]) {
+    expect(p.liveKits().filter((k) => k.place !== '').flatMap((k) => k.items.map((i: any) => i.quantity))).toContain(4);
+  }
+  expect(at(ana, 'Work')).toHaveLength(1);
+});

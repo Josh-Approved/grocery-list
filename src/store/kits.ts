@@ -246,9 +246,13 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
    * this person's lists it would delete the other list's copy too. That copy
    * therefore goes on under a new id first. The id is worked out from the list
    * and the old one, so two phones doing this at once arrive at the same kit.
+   *
+   * All the deletions get one date. That old phone puts them together, and leaves
+   * out the new ids: were one of them later, it would replace the others on
+   * every list, and nobody would know any more which kit the old one went on as.
    */
   function takeOff(kit: Kit): Kit[] {
-    const changed: Kit[] = [];
+    const twins: { twin: Kit; secret: string }[] = [];
     const place = placeOf(kit, lists());
     if (place !== JUST_YOU) {
       for (const list of sharedListsOf(lists())) {
@@ -256,23 +260,24 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
         const twin = get().kits.find(
           (k) => k.place === list.id && k.id === kit.id && k.deletedAt == null
         );
-        if (twin) changed.push(...reissue(twin, sharedSecret(list)!));
+        if (twin) twins.push({ twin, secret: sharedSecret(list)! });
       }
     }
-    const at = clockNow();
-    changed.push({ ...kit, deletedAt: at, updatedAt: editDate(kit.updatedAt) });
-    return changed;
+    const date = Math.max(...[kit, ...twins.map(({ twin }) => twin)].map((k) => editDate(k.updatedAt)));
+    return [
+      ...twins.flatMap(({ twin, secret }) => reissue(twin, secret, date)),
+      { ...kit, deletedAt: date, updatedAt: date },
+    ];
   }
 
-  function reissue(kit: Kit, secret: string): Kit[] {
+  function reissue(kit: Kit, secret: string, date: number): Kit[] {
     const taken = new Set(get().kits.filter((k) => k.place === kit.place).map((k) => k.id));
     let id = newIdFor(secret, kit.id);
     while (taken.has(id)) id = newIdFor(secret, id);
-    const at = clockNow();
     const { nowId: _nowId, ...rest } = kit;
     return [
       { ...rest, id },
-      { ...kit, nowId: id, deletedAt: at, updatedAt: editDate(kit.updatedAt) },
+      { ...kit, nowId: id, deletedAt: date, updatedAt: date },
     ];
   }
 
