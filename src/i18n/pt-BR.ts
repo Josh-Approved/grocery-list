@@ -217,5 +217,12 @@ const pt_BR = {
     waiting: 'Você entrou. A lista aparece quando você estiver conectado.',
     quiet: 'Ainda não chegou nada. Peça a quem enviou o link para abrir a lista uma vez.',
   },
+  whatsNew: {
+    title: 'O que mudou nesta atualização',
+    kitsOne: 'Agora cada kit vai só para a própria lista, e os seus estão todos em {list}.',
+    kitsSeveral: 'Agora cada lista que você compartilha tem a própria cópia dos seus kits, e uma mudança fica só nela.',
+    oldPhones: 'Telefones que não foram atualizados ainda podem passar kits para outras listas.',
+    more: 'Ler a página de privacidade',
+  },
 };
 export default pt_BR;

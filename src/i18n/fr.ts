@@ -216,5 +216,12 @@ const fr = {
     waiting: "C'est fait. La liste apparaîtra dès que vous serez connecté.",
     quiet: "Rien n'est encore arrivé. Demandez à la personne qui a envoyé le lien d'ouvrir la liste une fois.",
   },
+  whatsNew: {
+    title: 'Ce qui change avec cette mise à jour',
+    kitsOne: 'Chaque kit ne va désormais que sur sa liste, et les vôtres sont tous sur {list}.',
+    kitsSeveral: 'Chaque liste que vous partagez a maintenant sa propre copie de vos kits, et une modification reste sur cette liste.',
+    oldPhones: "Les téléphones qui n'ont pas fait la mise à jour peuvent encore transmettre des kits à d'autres listes.",
+    more: 'Lire la page de confidentialité',
+  },
 };
 export default fr;

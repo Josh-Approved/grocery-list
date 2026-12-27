@@ -40,12 +40,15 @@ import ReorderAislesScreen from './src/screens/ReorderAislesScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import ShareScreen from './src/screens/ShareScreen';
 import JoinListScreen from './src/screens/JoinListScreen';
+import WhatsNewScreen from './src/screens/WhatsNewScreen';
+import { showWhatsNew } from './src/navigation/whatsNew';
 import Credits from './src/components/Credits';
 import { startSyncEngine, stopSyncEngine, flushSyncEngine } from './src/sync';
 import { drainPendingSiriItems, startSiriListSync } from './src/siri';
 import { useShareLinkIntake } from './src/sync/shareIntake';
 import { askAbout, inviteTarget } from './src/navigation/invites';
 import { t } from './src/i18n';
+import type { WhatsNew } from './src/store/whatsNew';
 import { IOS_APP_STORE_ID, ANDROID_PACKAGE } from './src/lib/links';
 import { QA_MODE } from './src/qa/qaMode';
 
@@ -63,6 +66,7 @@ export type RootStackParamList = {
   Settings: undefined;
   Share: { listId: string };
   JoinList: { secret: string };
+  WhatsNew: { kind: WhatsNew };
   Acknowledgements: undefined;
 };
 
@@ -220,6 +224,13 @@ export default function App() {
       Alert.alert(t('share.badLinkTitle'), t('share.badLinkBody'), [{ text: t('common.close') }]),
   });
 
+  // The one-time card about what an update changed, after the splash.
+  useEffect(() => {
+    if (!ready) return;
+    const id = setTimeout(() => void showWhatsNew(navigationRef), SPLASH_MS);
+    return () => clearTimeout(id);
+  }, [ready]);
+
   return (
     <AppShell ready={ready} navigationRef={navigationRef} review={REVIEW}>
       <Stack.Navigator
@@ -243,6 +254,11 @@ export default function App() {
         <Stack.Screen
           name="JoinList"
           component={JoinListScreen}
+          options={{ presentation: 'transparentModal', animation: QA_MODE ? 'none' : 'fade' }}
+        />
+        <Stack.Screen
+          name="WhatsNew"
+          component={WhatsNewScreen}
           options={{ presentation: 'transparentModal', animation: QA_MODE ? 'none' : 'fade' }}
         />
         <Stack.Screen name="Acknowledgements">

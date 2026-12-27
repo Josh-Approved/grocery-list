@@ -252,4 +252,11 @@ export const APP_STRINGS = {
     waiting: "You've joined. The list appears when you're connected.",
     quiet: 'Nothing has arrived yet. Ask whoever sent the link to open the list once.',
   },
+  whatsNew: {
+    title: 'What changed in this update',
+    kitsOne: 'A kit now goes only to its own list, and yours are all on {list}.',
+    kitsSeveral: 'Each list you share now has its own copy of your kits, and a change stays on that list.',
+    oldPhones: "Phones that haven't updated can still pass kits on to other lists.",
+    more: 'Read the privacy page',
+  },
 } as const;

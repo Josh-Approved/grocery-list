@@ -218,5 +218,12 @@ const de = {
     waiting: 'Du bist dabei. Die Liste erscheint, sobald du verbunden bist.',
     quiet: 'Noch ist nichts angekommen. Bitte die Person, die den Link geschickt hat, die Liste einmal zu öffnen.',
   },
+  whatsNew: {
+    title: 'Was sich mit diesem Update ändert',
+    kitsOne: 'Ein Set geht jetzt nur noch an seine eigene Liste, und deine sind alle auf {list}.',
+    kitsSeveral: 'Jede Liste, die du teilst, hat jetzt ihre eigene Kopie deiner Sets, und Änderungen bleiben dort.',
+    oldPhones: 'Telefone ohne dieses Update können Sets noch an andere Listen weitergeben.',
+    more: 'Datenschutzseite lesen',
+  },
 };
 export default de;

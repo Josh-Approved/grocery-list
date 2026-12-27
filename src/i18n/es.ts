@@ -216,5 +216,12 @@ const es = {
     waiting: 'Te has unido. La lista aparecerá cuando tengas conexión.',
     quiet: 'Todavía no ha llegado nada. Pide a quien te envió el enlace que abra la lista una vez.',
   },
+  whatsNew: {
+    title: 'Qué ha cambiado en esta actualización',
+    kitsOne: 'Ahora cada kit va solo a su lista, y los tuyos están todos en {list}.',
+    kitsSeveral: 'Ahora cada lista que compartes tiene su propia copia de tus kits, y un cambio se queda en esa lista.',
+    oldPhones: 'Los teléfonos que no se han actualizado todavía pueden pasar kits a otras listas.',
+    more: 'Leer la página de privacidad',
+  },
 };
 export default es;
