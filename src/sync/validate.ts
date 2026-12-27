@@ -196,6 +196,11 @@ export function usableList(raw: unknown): GroceryList | null {
 export function usableKit(raw: unknown): Kit | null {
   const fixes = isRecord(raw) ? holderFixes(raw, DEFAULT_KIT_NAME, usableKitItem) : null;
   if (!isRecord(raw) || !fixes) return null;
+  // A deleted kit goes out without its name (kitsToSend in store/kits.ts).
+  if (isStamp(raw.deletedAt) && raw.name === '' && raw.nameUpdatedAt === 0) {
+    delete fixes.name;
+    delete fixes.nameUpdatedAt;
+  }
   if (isBadStamp(raw.deletedAt)) {
     fixes.deletedAt = undefined;
     fixes.updatedAt = 0;

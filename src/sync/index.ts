@@ -46,13 +46,14 @@
  */
 
 import { useListsStore } from '../store/lists';
-import { useKitsStore } from '../store/kits';
+import { kitsToSend, useKitsStore } from '../store/kits';
 import { sharedSecret } from '../store/kitPlaces';
 import { errorKind } from '../store/safety';
 import type { GroceryList } from '../data/list';
 import { authorSeed, channelId, seal, open } from './crypto';
 import { logEvent, logWarn } from '../feedback/log';
 import { DropBoxTransport } from './transport';
+import { isDue, loadLeaving, saveLeaving, type Leaving } from './leaving';
 import { forgetPhones, KITS_VERSION, loadPhones, noteHeard } from './phones';
 import { receivedKits, receivedList } from './validate';
 import {
@@ -79,8 +80,9 @@ export interface EngineTransport {
   /** Live only (forwarded to peers listening now, stored nowhere). */
   publish(ciphertext: string): void;
   /** Deposited: the drop box keeps this device's latest copy of `slot` for
-   *  anyone who connects later — and fans it out live too. */
-  publishStored(ciphertext: string, slot: string): void;
+   *  anyone who connects later — and fans it out live too. `onAccepted` is
+   *  called once a relay has taken it. */
+  publishStored(ciphertext: string, slot: string, onAccepted?: () => void): void;
   close(): void;
 }
 
@@ -137,14 +139,14 @@ let unsub: (() => void) | null = null;
 let unsubKits: (() => void) | null = null;
 let kitsTimer: ReturnType<typeof setTimeout> | null = null;
 
-function kitsPayload(secret: string): string {
-  const list = useListsStore.getState().lists.find((l) => sharedSecret(l) === secret);
-  const kits = useKitsStore
-    .getState()
-    .kits.filter((k) => list !== undefined && k.place === list.id)
-    .map(({ place: _place, ...kit }) => kit);
-  return JSON.stringify({ _sync: 'kits', v: KITS_VERSION, kits });
+/** The kits message for one list, or null when its kits can't be sent now. */
+function kitsPayload(listId: string | undefined): string | null {
+  const kits = listId === undefined ? null : kitsToSend(listId);
+  return kits && JSON.stringify({ _sync: 'kits', v: KITS_VERSION, kits });
 }
+
+const listOf = (secret: string): GroceryList | undefined =>
+  useListsStore.getState().lists.find((l) => sharedSecret(l) === secret);
 
 /** Do one step of sync work so that a failure stays inside it. Every way in
  *  from outside (a socket, a timer, the store, a screen) goes through here:
@@ -171,13 +173,26 @@ function chTag(secret: string): string {
  *  share one, so it makes the relay signing key (and so the stored slot) per
  *  device without persisting anything new. */
 function ensureChannel(secret: string, deviceSalt: string): Channel {
-  let ch = channels.get(secret);
-  if (ch) return ch;
+  const known = channels.get(secret);
+  if (known) return known;
+  const ch = openChannel(secret, deviceSalt);
+  channels.set(secret, ch);
+  ch.transport.start();
+  return ch;
+}
+
+function openChannel(secret: string, deviceSalt: string): Channel {
+  // Once the list has been deleted here nothing is read or shown any more: this
+  // connection only waits for its last state to go out (leave).
+  const isOpen = () => channels.get(secret)?.transport === transport;
   const transport = makeTransport(
     channelId(secret),
-    (ct, at, from) => contained('reading a message', () => receive(secret, ct, at, from)),
-    () => onReconnect(secret),
+    (ct, at, from) => {
+      if (isOpen()) contained('reading a message', () => receive(secret, ct, at, from));
+    },
+    () => (isOpen() ? onReconnect(secret) : contained('sending the last of a list', () => sendLast(secret))),
     (openRelays) => {
+      if (!isOpen()) return;
       logEvent('sync', openRelays > 0 ? 'connected' : 'offline', {
         ch: chTag(secret),
         relays: openRelays,
@@ -185,6 +200,7 @@ function ensureChannel(secret: string, deviceSalt: string): Channel {
       markConnected(secret, openRelays > 0);
     },
     (delivered) => {
+      if (!isOpen()) return;
       // A send nobody accepted: the socket is up, but what we just published
       // never left the device — the exact shape of "I ticked it and the other
       // phone never saw it", and until now the one sync outcome that left no
@@ -199,10 +215,7 @@ function ensureChannel(secret: string, deviceSalt: string): Channel {
     authorSeed(secret, deviceSalt)
   );
   // Stryker disable next-line StringLiteral: equivalent mutant, lastSent exists only to be compared against a serialized list payload, which can never equal the sentinel
-  ch = { transport, lastSent: '', lastKits: '', timer: null, lastHelloAt: 0 };
-  channels.set(secret, ch);
-  transport.start();
-  return ch;
+  return { transport, lastSent: '', lastKits: '', timer: null, lastHelloAt: 0 };
 }
 
 /** Handle one decrypted peer message: a hello (→ re-publish our state) or a
@@ -241,7 +254,7 @@ function receive(secret: string, ct: string, at?: number, from?: string): void {
       const kits = receivedKits(sent);
       if (kits !== sent) logUnusable(secret, 'kits');
       if (kits) {
-        const list = useListsStore.getState().lists.find((l) => sharedSecret(l) === secret);
+        const list = listOf(secret);
         if (list) useKitsStore.getState().mergeRemoteKits(list.id, kits);
         markReceived(secret, heardAt);
         if (from) noteHeard(channelId(secret), from, heardAt, v === undefined);
@@ -306,9 +319,7 @@ function sendBoth(ch: Channel, ct: string, slot: 'list' | 'kits'): void {
 function forcePublish(secret: string): void {
   const ch = channels.get(secret);
   if (!ch) return;
-  const list = useListsStore
-    .getState()
-    .lists.find((l) => sharedSecret(l) === secret);
+  const list = listOf(secret);
   // Stryker disable next-line ConditionalExpression: equivalent mutant, a channel whose secret no list carries cannot exist — channels are created only by publish() from reconcile() with the secret-carrying list, and the same reconcile deletes the channel synchronously when it stops carrying it
   if (!list) return;
   // Cancel any pending debounced publish: it captured an OLDER snapshot, and
@@ -329,13 +340,17 @@ function forcePublish(secret: string): void {
  *  (re)connect, so the drop box never keeps an older copy than this phone's. */
 function forcePublishKitsOn(secret: string): void {
   const ch = channels.get(secret);
-  if (!ch) return;
-  ch.lastKits = kitsPayload(secret);
-  sendBoth(ch, seal(secret, ch.lastKits), 'kits');
+  const payload = kitsPayload(listOf(secret)?.id);
+  if (!ch || payload === null) return;
+  ch.lastKits = payload;
+  sendBoth(ch, seal(secret, payload), 'kits');
   markSent(secret, Date.now());
 }
 
-const hasKitNews = (secret: string, ch: Channel): boolean => kitsPayload(secret) !== ch.lastKits;
+function hasKitNews(secret: string, ch: Channel): boolean {
+  const payload = kitsPayload(listOf(secret)?.id);
+  return payload !== null && payload !== ch.lastKits;
+}
 
 /** Send every list's kits now: the lists with news, or all of them. */
 function publishKitsNow(all: boolean): void {
@@ -388,12 +403,105 @@ export function resyncNow(secret: string): void {
   onReconnect(secret);
 }
 
-function reconcile(lists: GroceryList[]): void {
+// --- Lists that were deleted here (leaving.ts) --------------------------------
+const leavings = new Map<string, { record: Leaving; transport: EngineTransport }>();
+/** What was kept from before isn't known until it has been read. */
+let leavingsRead = false;
+
+function saveLeavings(): void {
+  if (leavingsRead) saveLeaving([...leavings.values()].map((l) => l.record));
+}
+
+/** A list was deleted on this phone: send how it was, and go. */
+function leave(secret: string, list: GroceryList, transport: EngineTransport): void {
+  const record: Leaving = {
+    secret,
+    listId: list.id,
+    list: JSON.stringify(list),
+    kits: kitsPayload(list.id),
+    at: Date.now(),
+  };
+  leavings.set(secret, { record, transport });
+  saveLeavings();
+  sendLast(secret);
+}
+
+/** Send what a relay hasn't taken yet: right away, and on every connection. */
+function sendLast(secret: string): void {
+  const leaving = leavings.get(secret);
+  if (!leaving) return;
+  const { record, transport } = leaving;
+  if (!isDue(record, Date.now())) return forgetLeaving(secret);
+  // The kits first: when only one of the two gets through, nobody is left
+  // without a kit that this phone had protected for them.
+  for (const slot of ['kits', 'list'] as const) {
+    const text = record[slot];
+    if (text === null) continue;
+    const ct = seal(secret, text);
+    transport.publish(ct);
+    transport.publishStored(ct, slot, () => {
+      if (leavings.get(secret) !== leaving) return;
+      record[slot] = null;
+      if (isDue(record, Date.now())) saveLeavings();
+      else forgetLeaving(secret);
+    });
+  }
+}
+
+function forgetLeaving(secret: string): void {
+  const leaving = leavings.get(secret);
+  leavings.delete(secret);
+  if (leaving) contained('closing a channel', () => leaving.transport.close());
+  saveLeavings();
+}
+
+/** Joined again before its last state went out: that is part of the list again,
+ *  and goes out with it. */
+function takeBack(record: Leaving): void {
+  const list = record.list === null ? null : receivedList(JSON.parse(record.list));
+  if (list) useListsStore.getState().mergeRemoteList(list);
+  const kits = record.kits === null ? null : receivedKits((JSON.parse(record.kits) as { kits?: unknown }).kits);
+  const here = listOf(record.secret);
+  if (kits && here) useKitsStore.getState().mergeRemoteKits(here.id, kits);
+}
+
+/** Go on with the lists that still had something to send when the app closed. */
+async function resumeLeaving(): Promise<void> {
+  const saved = await loadLeaving();
+  if (!unsub) return;
+  leavingsRead = true;
+  for (const record of saved) {
+    const { secret } = record;
+    if (leavings.has(secret) || !isDue(record, Date.now())) continue;
+    if (listOf(secret)) {
+      contained('taking back a list', () => takeBack(record));
+      continue;
+    }
+    contained('sending the last of a list', () => {
+      const { transport } = openChannel(secret, record.listId);
+      leavings.set(secret, { record, transport });
+      transport.start();
+    });
+  }
+  if (saved.length > 0 || leavings.size > 0) saveLeavings();
+}
+
+function reconcile(lists: GroceryList[], before: GroceryList[] = []): void {
   const live = new Set<string>();
   for (const l of lists) {
     const secret = sharedSecret(l);
     if (!secret) continue;
     live.add(secret);
+    const leaving = leavings.get(secret);
+    if (leaving) {
+      // After the store has saved the list that was just joined.
+      void Promise.resolve().then(() => {
+        contained('taking back a list', () => takeBack(leaving.record));
+        saveLeavings();
+      });
+      leavings.delete(secret);
+      contained('closing a channel', () => leaving.transport.close());
+    }
     contained('sending a list', () => publish(secret, l));
   }
   // Close channels for lists that are gone / no longer shared.
@@ -405,7 +513,10 @@ function reconcile(lists: GroceryList[]): void {
         clearTimeout(ch.timer);
       }
       channels.delete(secret);
-      contained('closing a channel', () => ch.transport.close());
+      const gone = before.find((l) => sharedSecret(l) === secret);
+      if (gone && !lists.some((l) => l.id === gone.id)) {
+        contained('sending the last of a list', () => leave(secret, gone, ch.transport));
+      } else contained('closing a channel', () => ch.transport.close());
       dropStatus(secret);
       forgetPhones(channelId(secret));
     }
@@ -417,7 +528,8 @@ export function startSyncEngine(): void {
   if (unsub) return;
   void loadPhones();
   reconcile(useListsStore.getState().lists);
-  unsub = useListsStore.subscribe((state) => reconcile(state.lists));
+  unsub = useListsStore.subscribe((state, before) => reconcile(state.lists, before.lists));
+  void resumeLeaving();
   // A kit edit goes to the list the kit is on (debounced). The initial push to
   // already-connected peers is handled by onReconnect's forcePublishKitsOn.
   unsubKits = useKitsStore.subscribe(() => contained('sending kits', scheduleKitsPublish));
@@ -470,4 +582,10 @@ export function stopSyncEngine(): void {
     contained('closing a channel', () => ch.transport.close());
   }
   channels.clear();
+  // What they still had to send is saved, for the next start.
+  for (const { transport } of leavings.values()) {
+    contained('closing a channel', () => transport.close());
+  }
+  leavings.clear();
+  leavingsRead = false;
 }

@@ -17,8 +17,10 @@
 import { makeFakeSqlite, type FakeSqlite } from '../store/fakeSqlite';
 
 let t = 1_766_800_000_000;
-let active: Phone | null = null;
-type Timer = { id: number; at: number; phone: Phone | null; fn: () => void };
+/** Whose code is running, also after it has waited for something. */
+const running = new (require('node:async_hooks').AsyncLocalStorage)();
+const active = (): Phone | undefined => running.getStore();
+type Timer = { id: number; at: number; phone: Phone | undefined; fn: () => void };
 let timers: Timer[] = [];
 let nextId = 1;
 const opening: { disk: FakeSqlite | null } = { disk: null };
@@ -38,10 +40,10 @@ export function usePhones(): void {
 
 function installTime(): () => void {
   const real = { now: Date.now, set: globalThis.setTimeout, clear: globalThis.clearTimeout };
-  Date.now = () => t + (active?.skew ?? 0);
+  Date.now = () => t + (active()?.skew ?? 0);
   globalThis.setTimeout = ((fn: () => void, ms = 0) => {
     const id = nextId++;
-    timers.push({ id, at: t + ms, phone: active, fn });
+    timers.push({ id, at: t + ms, phone: active(), fn });
     return id;
   }) as never;
   globalThis.clearTimeout = ((id: number) => void (timers = timers.filter((x) => x.id !== id))) as never;
@@ -89,14 +91,18 @@ export class World {
         continue;
       }
       const due = timers.filter((x) => x.at <= until).sort((a, b) => a.at - b.at || a.id - b.id)[0];
-      if (!due) break;
+      if (!due) {
+        // What was waiting for the disk may have more to send.
+        await settled();
+        if (this.queue.length > 0 || timers.some((x) => x.at <= until)) continue;
+        break;
+      }
       timers = timers.filter((x) => x !== due);
       t = Math.max(t, due.at);
       if (due.phone) due.phone.do(due.fn);
       else due.fn();
     }
     t = until;
-    await settled();
   }
   /** Something made by hand by whoever has the link. */
   inject(secret: string, message: unknown, crypto: any, from = 'f'.repeat(64)): void {
@@ -119,17 +125,13 @@ export class Phone {
   subs = new Map<string, Sub>();
   constructor(public w: World, public name: string, public old: boolean, public skew: number, public disk: FakeSqlite) {}
   do<T>(fn: () => T): T {
-    const was = active;
-    active = this;
-    try {
-      return fn();
-    } finally {
-      active = was;
-    }
+    return running.run(this, fn);
   }
   /** Start the app's code afresh on this disk. */
-  async open(): Promise<void> {
-    active = this;
+  open(): Promise<void> {
+    return this.do(() => this.start());
+  }
+  private async start(): Promise<void> {
     opening.disk = this.disk;
     jest.isolateModules(() => {
       this.app = this.old
@@ -175,7 +177,6 @@ export class Phone {
     });
     this.app.engine.startSyncEngine();
     await settled();
-    active = null;
   }
   connect(sub: Sub): void {
     this.do(() => {
@@ -194,15 +195,16 @@ export class Phone {
     for (const s of [...this.subs.values()]) this.connect(s);
   }
   /** Into the background, then gone. `kill`: no warning at all. */
-  async close(kill = false): Promise<void> {
-    active = this;
+  close(kill = false): Promise<void> {
+    return this.do(() => this.stop(kill));
+  }
+  private async stop(kill: boolean): Promise<void> {
     if (!kill) {
       this.app.engine.flushSyncEngine();
       await Promise.all([this.L.flushPending(), this.K.flushPending()]);
     }
     this.app.engine.stopSyncEngine();
     await settled();
-    active = null;
     timers = timers.filter((x) => x.phone !== this);
   }
   async restart(kill = false): Promise<void> {

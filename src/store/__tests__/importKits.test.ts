@@ -109,8 +109,16 @@ test('a kit deleted here comes back as a new kit, and the delete still stands', 
   expect(store().kits.find((k) => k.id === gone)!.deletedAt).toEqual(expect.any(Number));
 });
 
+test('a file from a phone with several shared lists brings each kit once', () => {
+  const twice = (): Kit[] => [tacos(), kit('Soup', ['Leek'])];
+  expect(useKitsStore.getState().importKits([...twice(), ...twice()])).toEqual({ added: 2, alreadyHere: 0 });
+  expect(names()).toEqual(['Taco night', 'Soup']);
+  expect(useKitsStore.getState().importKits([...twice(), ...twice()])).toEqual({ added: 0, alreadyHere: 2 });
+  expect(names()).toEqual(['Taco night', 'Soup']);
+});
+
 test('kits in one file with the same name can all be told apart', () => {
-  importKits(tacos(), kit('taco night', ['Beans']), kit('Taco night (imported)', ['Rice']), tacos());
+  importKits(tacos(), kit('taco night', ['Beans']), kit('Taco night (imported)', ['Rice']), kit('Taco night', ['Corn']));
   expect(names()).toEqual([
     'Taco night',
     'taco night (imported)',

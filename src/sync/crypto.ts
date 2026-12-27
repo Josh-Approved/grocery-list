@@ -40,10 +40,22 @@ export function channelId(secret: string): string {
   return encodeBase64(nacl.hash(decodeBase64(secret)).slice(32, 48));
 }
 
+/**
+ * Text that can always be sent. Half of an emoji (cut off in the middle, or typed
+ * by hand into a message) has no place in what goes over the wire, and turning it
+ * into bytes throws. It goes as its escape, which JSON reads back as the same
+ * text. Everything else stays as it is.
+ */
+function sendable(text: string): string {
+  return text.replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, (c) =>
+    c.length === 2 ? c : `\\u${c.charCodeAt(0).toString(16)}`
+  );
+}
+
 export function seal(secret: string, plaintext: string): string {
   const key = keyFromSecret(secret);
   const nonce = nacl.randomBytes(nacl.secretbox.nonceLength);
-  const box = nacl.secretbox(decodeUTF8(plaintext), nonce, key);
+  const box = nacl.secretbox(decodeUTF8(sendable(plaintext)), nonce, key);
   const out = new Uint8Array(nonce.length + box.length);
   out.set(nonce);
   out.set(box, nonce.length);
@@ -76,5 +88,5 @@ export function authorSeed(secret: string, deviceSalt: string): Uint8Array {
 /** A new id for something on a shared list, worked out from the list's key and
  *  the old id: every phone on the list gets the same one, whoever asks first. */
 export function newIdFor(secret: string, id: string): string {
-  return `k-${encodeBase64(nacl.hash(decodeUTF8(`new id\n${secret}\n${id}`)).slice(0, 12))}`;
+  return `k-${encodeBase64(nacl.hash(decodeUTF8(sendable(`new id\n${secret}\n${id}`))).slice(0, 12))}`;
 }

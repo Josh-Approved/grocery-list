@@ -298,6 +298,7 @@ describe('the line that says what happened', () => {
 
 /** What each import in the table does to a phone that has one kit, "Curry". */
 const curry = () => kitOf('Curry', ['Rice', 1, 'Pantry']);
+const soup = () => kitOf('Soup', ['Leek', 1, 'Produce']);
 const IMPORTS: Record<string, () => unknown> = {
   'one list': () => file({ lists: [listOf('A', 'Milk')] }),
   'two lists': () => file({ lists: [listOf('A', 'Milk'), listOf('B')] }),
@@ -307,7 +308,7 @@ const IMPORTS: Record<string, () => unknown> = {
   'a list, two new kits and one that is here': () =>
     file({ lists: [listOf('A')], kits: [tacos(), kitOf('C'), curry()] }),
   'two lists and two kits that are here': () =>
-    file({ lists: [listOf('A'), listOf('B')], kits: [curry(), curry()] }),
+    file({ lists: [listOf('A'), listOf('B')], kits: [curry(), soup()] }),
   'only a kit that is here': () => file({ kits: [curry()] }),
   'a kit that is here and a damaged one': () => file({ kits: [curry(), 7] }),
   'a list with a damaged item': () => file({ lists: [{ name: 'A', items: [7] }] }),
@@ -352,7 +353,7 @@ const ENGLISH: [keyof typeof IMPORTS, string][] = [
 ];
 
 describe('the words, exactly', () => {
-  beforeEach(() => useKitsStore.setState({ kits: [curry()] }));
+  beforeEach(() => useKitsStore.setState({ kits: [curry(), soup()] }));
   afterEach(resetToBaseStrings);
 
   test.each(ENGLISH)('%s', async (what, line) => {
@@ -363,14 +364,14 @@ describe('the words, exactly', () => {
     mockDisk.cancel = true;
     expect(await importFile(IMPORTS['one of each']())).toBe('Nothing imported.');
     expect(lists()).toHaveLength(0);
-    expect(kits()).toHaveLength(1);
+    expect(kits()).toHaveLength(2);
   });
 
   test.each(Object.keys(LOCALES))('%s says all of it in its own words', async (locale) => {
     setLocaleStrings(LOCALES[locale] as Parameters<typeof setLocaleStrings>[0]);
     for (const [what, english] of ENGLISH) {
       useListsStore.setState({ lists: [] });
-      useKitsStore.setState({ kits: [curry()] });
+      useKitsStore.setState({ kits: [curry(), soup()] });
       const said = await importFile(IMPORTS[what]());
       expect(said).not.toBe(english);
       // Same counts, every blank filled in, no key names, no em dashes.

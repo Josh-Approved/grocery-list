@@ -125,7 +125,10 @@ export class DropBoxTransport {
    *  threshold must count recipients, not currently-open sockets (a relay
    *  that connected after the publish never got the event and will never
    *  OK it). */
-  private ackState = new Map<string, { ok: boolean; rejects: Set<WebSocket>; sent: number }>();
+  private ackState = new Map<
+    string,
+    { ok: boolean; rejects: Set<WebSocket>; sent: number; onAccepted?: () => void }
+  >();
   /** Last created_at we signed, per `d` tag: a replaceable slot must never
    *  see two of our events with the same second (the relay keeps the newer
    *  one, and "same second" is a coin toss), and must never go backwards if
@@ -249,7 +252,10 @@ export class DropBoxTransport {
       if (msg[2] === true) {
         const first = !st.ok;
         st.ok = true;
-        if (first) this.onPublishResult?.(true, '');
+        if (first) {
+          this.onPublishResult?.(true, '');
+          st.onAccepted?.();
+        }
       } else if (!st.rejects.has(ws)) {
         // One answer per relay counts, so repeating a refusal changes nothing.
         st.rejects.add(ws);
@@ -283,13 +289,20 @@ export class DropBoxTransport {
 
   /** Deposit: the relay keeps the latest copy of this device's `slot` and
    *  replays it to anyone who subscribes later — AND fans it out live to peers
-   *  listening now. For state (the list, the kits). */
-  publishStored(ciphertext: string, slot: string): void {
+   *  listening now. For state (the list, the kits). `onAccepted` is called once
+   *  the first relay has taken this copy. */
+  publishStored(ciphertext: string, slot: string, onAccepted?: () => void): void {
     const d = `${this.channel}:${slot}`;
-    this.send(STORED_KIND, [['d', d], ['t', this.channel]], ciphertext, d);
+    this.send(STORED_KIND, [['d', d], ['t', this.channel]], ciphertext, d, onAccepted);
   }
 
-  private send(kind: number, tags: string[][], ciphertext: string, stampKey: string): void {
+  private send(
+    kind: number,
+    tags: string[][],
+    ciphertext: string,
+    stampKey: string,
+    onAccepted?: () => void
+  ): void {
     if (this.closed) return;
     const created_at = Math.max(
       Math.floor(Date.now() / 1000),
@@ -326,7 +339,7 @@ export class DropBoxTransport {
         }
       }
     }
-    this.ackState.set(id, { ok: false, rejects: new Set(), sent: Math.max(1, sent) });
+    this.ackState.set(id, { ok: false, rejects: new Set(), sent: Math.max(1, sent), onAccepted });
   }
 
   close(): void {

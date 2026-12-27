@@ -48,6 +48,7 @@ import {
   getSyncMeta,
   setSyncMeta,
 } from './db';
+import { oneEntryEach } from './oneEntry';
 import { containListeners, readSaved } from './safety';
 import { logEvent, logError, logWarn } from '../feedback/log';
 import { QA_MODE } from '../qa/qaMode';
@@ -300,7 +301,8 @@ export const useListsStore = create<ListsState>()((set, get, api) => {
           set({ lists: qaLists(), hydrated: true });
           return;
         }
-        const { lists, changed } = repairIds(healed);
+        const { lists: repaired, changed } = repairIds(healed);
+        const { lists, joined, into } = oneEntryEach(repaired);
         // The counts that answer "I opened it and my lists were gone": how many
         // came off disk, how many were shared, how many needed repair.
         logEvent('lists', 'hydrated', {
@@ -308,10 +310,17 @@ export const useListsStore = create<ListsState>()((set, get, api) => {
           shared: lists.filter((l) => !!l.shareIdentity).length,
           healed: hygieneChanged.length,
           repaired: changed.length,
+          sameList: into.size,
         });
         set({ lists, hydrated: true });
         const dirty = new Set([...hygieneChanged, ...changed].map((l) => l.id));
         for (const l of lists) if (dirty.has(l.id)) persist(l);
+        if (joined.length > 0) {
+          // The other entries go only once what they held has been saved.
+          Promise.all(joined.map(saveList))
+            .then(() => Promise.all([...into.keys()].map(deleteListFromDb)))
+            .catch((err) => logError('lists', err, { during: 'one entry' }));
+        }
       } catch (err) {
         // The worst outcome in the app: the user is now looking at an empty
         // home screen with all their lists still on disk.

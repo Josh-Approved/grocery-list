@@ -27,7 +27,7 @@ import {
   visibleKits,
 } from '../data/kit';
 import { normalizeItemName } from '../data/list';
-import { MAX_NOTE, datedNote, withNote } from '../data/note';
+import { cutNote, datedNote, withNote } from '../data/note';
 import type { Category } from '../data/categories';
 import { makeId } from '../lib/id';
 import { importedName } from '../lib/importName';
@@ -49,10 +49,16 @@ import {
 } from './db';
 import { JUST_YOU, followKit, placeOf, sameKitKey, settleKits, sharedListsOf, sharedSecret } from './kitPlaces';
 import { useListsStore } from './lists';
+import { kitsOnOneEntry, oneEntryEach } from './oneEntry';
 import { containListeners, readSaved } from './safety';
 import { logEvent } from '../feedback/log';
 import { QA_MODE } from '../qa/qaMode';
 import { qaKits } from '../qa/fixtures';
+
+/** One move away from the shared list `from`. */
+interface Held {
+  from: string;
+}
 
 interface KitsState {
   kits: Kit[];
@@ -60,6 +66,14 @@ interface KitsState {
   /** The one shared list this phone's kits went to on update day, or ''. New
    *  kits start there, for as long as it is the only shared list. */
   home: string;
+  /** The saved kits couldn't be read. `kits` doesn't hold them then, so nothing
+   *  is sent or merged until a launch that can: a list's older copy would take
+   *  the place of changes that are only on this phone. */
+  unread: boolean;
+  /** Lists that a kit was moved away from, until the kit in its new place has
+   *  been saved. Their kits aren't sent meanwhile (kitsToSend): the others must
+   *  not delete theirs while this phone could still lose the only one left. */
+  held: Held[];
 
   hydrate: () => Promise<void>;
 
@@ -120,20 +134,6 @@ interface KitsState {
   flushPending: () => Promise<void>;
 }
 
-function persist(kit: Kit): void {
-  saveKit(kit).catch((err) =>
-    console.warn('grocery-list: failed to persist kit', err)
-  );
-}
-
-/** Saved in one step, so that a move is never half done. */
-function persistTogether(kits: Kit[]): void {
-  if (kits.length === 1) return persist(kits[0]);
-  saveKits(kits).catch((err) =>
-    console.warn('grocery-list: failed to persist kits', err)
-  );
-}
-
 /** The date for an edit to something last dated `last`: now, or just after it.
  *  A phone whose clock is wrong can date a kit further ahead than our clock
  *  will follow, and an edit dated before what it changes would be undone by the
@@ -151,8 +151,62 @@ function sameRecord(a: Kit, b: Kit | undefined): boolean {
 
 const lists = () => useListsStore.getState().lists;
 
+/**
+ * What to send of the kits on one shared list, deleted ones included, or null for
+ * nothing now (see `unread` and `held`).
+ *
+ * A deleted kit goes out as its id and its dates only. The others need no more to
+ * delete theirs, and someone who joins later has no business with what was in it.
+ * This phone keeps the rest, for Undo. If somebody changed the kit after it was
+ * deleted, their copy brings it all back.
+ */
+export function kitsToSend(listId: string): object[] | null {
+  const { kits, unread, held } = useKitsStore.getState();
+  if (unread || held.some((h) => h.from === listId)) return null;
+  return kits
+    .filter((k) => k.place === listId)
+    .map(({ place: _place, ...kit }) =>
+      kit.deletedAt == null
+        ? kit
+        : {
+            id: kit.id,
+            name: '',
+            nameUpdatedAt: 0,
+            items: [],
+            createdAt: kit.createdAt,
+            updatedAt: kit.updatedAt,
+            deletedAt: kit.deletedAt,
+            nowId: kit.nowId,
+          }
+    );
+}
+
 export const useKitsStore = create<KitsState>()((set, get, api) => {
   containListeners('kits', api);
+
+  /** A move wasn't saved: with the next save that works, all of them go again. */
+  let retry = false;
+
+  function release(done: Held[]): void {
+    if (done.length > 0) set((s) => ({ held: s.held.filter((h) => !done.includes(h)) }));
+  }
+
+  function persist(kit: Kit): void {
+    persistTogether([kit]);
+  }
+
+  /** Saved in one step, so that a move is never half done. */
+  function persistTogether(kits: Kit[], move?: Held): void {
+    (kits.length === 1 ? saveKit(kits[0]) : saveKits(kits))
+      .then(() => {
+        if (move) release([move]);
+        if (retry) return get().flushPending();
+      })
+      .catch((err) => {
+        if (move) retry = true;
+        console.warn('grocery-list: failed to persist kits', err);
+      });
+  }
 
   /** Before a kit changes: kits of a list deleted since the last launch come
    *  home, all but the one at hand, which keeps its key until then. No lists at
@@ -259,34 +313,41 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
     kits: [],
     hydrated: false,
     home: JUST_YOU,
+    unread: false,
+    held: [],
 
     hydrate: async () => {
       try {
         // Read here rather than from the lists store, which may still be busy:
         // which lists are shared decides where the kits go.
         const rawLists = await loadAllLists();
-        const { records: savedLists } = readSaved('kits', rawLists, usableList);
+        const { records: readable } = readSaved('kits', rawLists, usableList);
+        const { lists: savedLists, into } = oneEntryEach(readable);
         const shared = sharedListsOf(savedLists).map((l) => l.id);
         const saved = await loadAllKits(shared);
         const home = (await getSyncMeta(META_KITS_HOME).catch(() => null)) ?? JUST_YOU;
         const { records, changed: repaired } = readSaved('kits', saved, usableKit);
-        const { kits, saved: settled, gone } = settleKits(
-          records,
+        const joined = kitsOnOneEntry(records, into);
+        const settled = settleKits(
+          joined.kits,
           savedLists,
           // The list is still there, it just can't be read.
-          (k) => rawLists.length > savedLists.length && !savedLists.some((l) => l.id === k.place)
+          (k) => rawLists.length > readable.length && !savedLists.some((l) => l.id === k.place)
         );
+        const { kits } = settled;
+        const gone = [...joined.gone, ...settled.gone];
         if (QA_MODE && kits.length === 0) {
           set({ kits: qaKits(), hydrated: true });
           return;
         }
-        set({ kits, home, hydrated: true });
+        set({ kits, home, unread: false, hydrated: true });
         for (const k of repaired) if (!gone.includes(k)) persist(k);
-        if (settled.length > 0) await saveKits(settled);
+        const moved = [...joined.saved, ...settled.saved];
+        if (moved.length > 0) await saveKits(moved);
         await Promise.all(gone.map((k) => removeKitRow(k.place!, k.id)));
       } catch (err) {
         console.warn('grocery-list: failed to load kits from disk', err);
-        set({ hydrated: true });
+        set({ unread: true, hydrated: true });
       }
     },
 
@@ -378,8 +439,11 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
         updatedAt: now,
       };
       const changed = [...(twin ? [] : [moved]), ...takeOff(kit)];
+      const from = placeOf(kit, lists());
+      const move = from === JUST_YOU ? undefined : { from };
+      if (move) set((s) => ({ held: [...s.held, move] }));
       put(changed);
-      persistTogether(changed);
+      persistTogether(changed, move);
       return followKit(get().kits, kitKey(moved));
     },
 
@@ -387,11 +451,17 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
       if (incoming.length === 0) return { added: 0, alreadyHere: 0 };
       const live = visibleKits(get().kits);
       const here = new Set(live.map(sameKitKey));
+      // A file holds a kit once for every list it was on. The first one counts.
+      const inFile = new Map<string, Kit>();
+      for (const kit of incoming) {
+        const same = sameKitKey(kit);
+        if (!inFile.has(same)) inFile.set(same, kit);
+      }
       const taken = new Set(live.map((k) => normalizeItemName(k.name)));
       const now = clockNow();
       const added: Kit[] = [];
-      for (const kit of incoming) {
-        if (here.has(sameKitKey(kit))) continue;
+      for (const [key, kit] of inFile) {
+        if (here.has(key)) continue;
         const name = taken.has(normalizeItemName(kit.name))
           ? importedName(kit.name, taken)
           : kit.name;
@@ -409,7 +479,7 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
           updatedAt: now,
         });
       }
-      const alreadyHere = incoming.length - added.length;
+      const alreadyHere = inFile.size - added.length;
       logEvent('kits', 'imported', { added: added.length, alreadyHere });
       put(added);
       for (const kit of added) persist(kit);
@@ -450,7 +520,7 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
     },
 
     setKitItemNote: (key, itemId, note) => {
-      const words = note.trim().slice(0, MAX_NOTE);
+      const words = cutNote(note.trim());
       const now = get().getKit(key)?.items.find((it) => it.id === itemId);
       if (!now || words === (now.note ?? '')) return;
       mutateItem(key, itemId, (it) => withNote(it, words, editDate(it.updatedAt)));
@@ -482,7 +552,7 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
     },
 
     mergeRemoteKits: (listId, remote) => {
-      if (remote.length === 0 || placeOf({ place: listId }, lists()) !== listId || !listId) return;
+      if (get().unread || remote.length === 0 || placeOf({ place: listId }, lists()) !== listId || !listId) return;
       // Advance our clock past every timestamp in the incoming copy, so our next
       // local edit out-clocks the peer's — last-action-in-causal-order wins.
       let newest = 0;
@@ -494,12 +564,18 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
       // A copy with nothing new must not cost a save and a redraw.
       const changed = merged.filter((k) => !sameRecord(k, before.get(k.id)));
       put(changed);
-      for (const k of changed) persist(k);
+      // What went to a new id (followNewIds) is saved there before it leaves the
+      // old entry.
+      changed.sort((a, b) => Number(a.nowId !== undefined) - Number(b.nowId !== undefined));
+      if (changed.length > 0) persistTogether(changed);
     },
 
     flushPending: async () => {
-      const kits = get().kits;
-      await Promise.all(kits.map((k) => saveKit(k).catch(() => {})));
+      const { kits, held } = get();
+      const saves = await Promise.allSettled(kits.map((k) => saveKit(k)));
+      if (saves.some((s) => s.status === 'rejected')) return;
+      retry = false;
+      release(held);
     },
   };
 });

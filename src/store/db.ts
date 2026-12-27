@@ -341,7 +341,14 @@ function kitToRow(kit: Kit): KitRow {
   };
 }
 
-const putKitRows = (db: SQLite.SQLiteDatabase) => async (rows: KitRow[]) => {
+/** In one step for up to this many, which is more than any one action changes.
+ *  SQLite takes a limited number of values at once. */
+const ROWS_AT_ONCE = 100;
+
+const putKitRows = (db: SQLite.SQLiteDatabase) => async (all: KitRow[]) => {
+  for (let i = 0; i < all.length; i += ROWS_AT_ONCE) await putRows(db, all.slice(i, i + ROWS_AT_ONCE));
+};
+async function putRows(db: SQLite.SQLiteDatabase, rows: KitRow[]): Promise<void> {
   await db.runAsync(
     `INSERT OR REPLACE INTO placed_kits
        (place, id, name, nameUpdatedAt, items, createdAt, updatedAt, deletedAt, extra)
@@ -350,7 +357,7 @@ const putKitRows = (db: SQLite.SQLiteDatabase) => async (rows: KitRow[]) => {
       row.place, row.id, row.name, row.nameUpdatedAt, row.items, row.createdAt, row.updatedAt, row.deletedAt, row.extra ?? null,
     ])
   );
-};
+}
 
 /** Set while this launch's upgrade isn't finished: the shared lists it was
  *  worked out for, and whether those are saved. */

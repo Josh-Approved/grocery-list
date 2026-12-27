@@ -25,7 +25,7 @@ import { mergeRecordSet } from './mergeRecordSet';
 
 /** Fields with a rule of their own. `place` is this phone's own note of where
  *  the kit lives, and is never taken from someone else's copy. */
-const KNOWN = ['id', 'name', 'nameUpdatedAt', 'items', 'deletedAt', 'createdAt', 'updatedAt', 'place'];
+const KNOWN = ['id', 'name', 'nameUpdatedAt', 'items', 'deletedAt', 'createdAt', 'updatedAt', 'place', 'nowId'];
 
 /** The clock the *name* merges by (legacy fall back to createdAt). */
 function nameClock(k: Kit): number {
@@ -37,6 +37,23 @@ function nameClock(k: Kit): number {
  *  that preceded it (mirrors mergeRecordSet's record clock). */
 function kitClock(k: Kit): number {
   return k.deletedAt != null ? Math.max(k.updatedAt, k.deletedAt) : k.updatedAt;
+}
+
+/** The id a deleted kit lives on under. It belongs to that deletion: a kit that
+ *  somebody brought back since is a kit of its own again. */
+function newIdOf(k: Kit): string | undefined {
+  return k.deletedAt != null && typeof k.nowId === 'string' ? k.nowId : undefined;
+}
+
+/** Between two copies the later one counts, and at the same date one that has a
+ *  new id: phones up to 1.0.15 drop it. */
+function laterNewId(a: Kit, b: Kit): string | undefined {
+  const ca = kitClock(a);
+  const cb = kitClock(b);
+  if (ca !== cb) return newIdOf(ca > cb ? a : b);
+  if ((a.deletedAt == null) !== (b.deletedAt == null)) return newIdOf(a.deletedAt != null ? a : b);
+  const [x, y] = [newIdOf(a), newIdOf(b)];
+  return x !== undefined && y !== undefined ? (x >= y ? x : y) : (x ?? y);
 }
 
 /** Merge two copies of the SAME kit (same id). */
@@ -51,9 +68,11 @@ export function mergeKit(local: Kit, remote: Kit): Kit {
   else head = remote.deletedAt != null ? remote : local;
 
   const nameHead = laterName(local, remote);
+  const nowId = laterNewId(local, remote);
   return {
     ...mergeExtra({ record: local, clock: lc }, { record: remote, clock: rc }, KNOWN),
     ...(local.place ? { place: local.place } : {}),
+    ...(nowId !== undefined ? { nowId } : {}),
     id: local.id,
     name: nameHead.name,
     nameUpdatedAt: nameClock(nameHead),
@@ -77,10 +96,11 @@ function laterName(a: Kit, b: Kit): Kit {
 
 /** A kit copy someone else sent, without any place it may name. */
 function adopted(remote: Kit): Kit {
+  const nowId = newIdOf(remote);
   const known = Object.fromEntries(
-    Object.entries(remote).filter(([k]) => KNOWN.includes(k) && k !== 'place')
+    Object.entries(remote).filter(([k]) => KNOWN.includes(k) && k !== 'place' && k !== 'nowId')
   );
-  return { ...extraFields(remote, KNOWN), ...known } as Kit;
+  return { ...extraFields(remote, KNOWN), ...known, ...(nowId !== undefined ? { nowId } : {}) } as Kit;
 }
 
 /**
@@ -89,26 +109,60 @@ function adopted(remote: Kit): Kit {
  * old id before hearing of that, so whatever is there is carried over: items
  * and name, each by its own date. Whether the new one is there or deleted is
  * its own business.
+ *
+ * A kit that was given a new id twice goes straight to the last one, and the
+ * items leave the old entry when they arrive in the new one. So however these
+ * are strung together, a small message can't become a big one.
  */
 function followNewIds(byId: Map<string, Kit>): void {
-  // More than one pass only for a kit that was given a new id twice.
-  for (let pass = 0, changed = true; changed && pass < 5; pass++) {
-    changed = false;
-    for (const old of byId.values()) {
-      const now = typeof old.nowId === 'string' ? byId.get(old.nowId) : undefined;
-      if (!now || now === old) continue;
-      const nameHead = laterName(now, old);
-      const next: Kit = {
-        ...now,
-        name: nameHead.name,
-        nameUpdatedAt: nameClock(nameHead),
-        items: mergeRecordSet(now.items, old.items, mergeNote),
-      };
-      if (JSON.stringify(next) === JSON.stringify(now)) continue;
-      byId.set(now.id, next);
-      changed = true;
-    }
+  const lastOne = lastOnes(byId);
+  const arriving = new Map<Kit, Kit[]>();
+  for (const old of byId.values()) {
+    const now = lastOne(old);
+    if (!now || now === old) continue;
+    const olds = arriving.get(now);
+    if (olds) olds.push(old);
+    else arriving.set(now, [old]);
   }
+  for (const [now, olds] of arriving) {
+    const nameHead = olds.reduce(laterName, now);
+    byId.set(now.id, {
+      ...now,
+      name: nameHead.name,
+      nameUpdatedAt: nameClock(nameHead),
+      items: mergeRecordSet(now.items, olds.flatMap((old) => old.items), mergeNote),
+    });
+    for (const old of olds) if (old.items.length > 0) byId.set(old.id, { ...old, items: [] });
+  }
+}
+
+/** Finds the kit that new ids lead to: itself when it has none, null when they
+ *  lead round in a ring. Remembers, so that a long string is walked only once. */
+function lastOnes(byId: Map<string, Kit>): (kit: Kit) => Kit | null {
+  const known = new Map<string, Kit | null>();
+  return (kit) => {
+    const passed: string[] = [];
+    let at = kit;
+    let last: Kit | null;
+    for (;;) {
+      const before = known.get(at.id);
+      if (before !== undefined) {
+        last = before;
+        break;
+      }
+      const id = newIdOf(at);
+      const next = id === undefined ? undefined : byId.get(id);
+      if (!next) {
+        last = at;
+        break;
+      }
+      known.set(at.id, null); // met again before it is known: a ring
+      passed.push(at.id);
+      at = next;
+    }
+    for (const id of passed) known.set(id, last);
+    return last;
+  };
 }
 
 /** Merge two copies of one place's kits by id. Returns a new array; the caller

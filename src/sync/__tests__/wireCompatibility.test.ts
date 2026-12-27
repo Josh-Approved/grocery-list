@@ -208,6 +208,13 @@ function useTheApp(phone: Phone, rand: () => number, steps: number): Phone {
   return { list: L().getList(id)!, kits: off(K().kits) };
 }
 
+/** Of a deleted kit only the id and the dates go out. */
+function asItGoesOut(kit: Kit): Kit {
+  if (kit.deletedAt == null) return kit;
+  const { id, createdAt, updatedAt, deletedAt } = kit;
+  return { id, name: '', nameUpdatedAt: 0, items: [], createdAt, updatedAt, deletedAt };
+}
+
 /** Drop the fields older versions never wrote. */
 function asWrittenByAnOldVersion(phone: Phone, rand: () => number): Phone {
   const p = json(phone);
@@ -227,7 +234,7 @@ describe('whatever a real phone sends arrives unchanged', () => {
 
       const expected = {
         list: mergeList(mine.list, json(sent.list)),
-        kits: mergeKits(mine.kits, json(sent.kits)),
+        kits: mergeKits(mine.kits, json(sent.kits.map(asItGoesOut))),
       };
       const { after } = exchange(sent, mine);
       expect({ seed, ...json(after), kits: byId(after.kits) }).toEqual({ seed, ...json(expected), kits: byId(expected.kits) });
@@ -241,7 +248,7 @@ describe('whatever a real phone sends arrives unchanged', () => {
     let b = useTheApp({ list: theirCopyOf(start.list), kits: json(start.kits) }, rand, 25);
     b = exchange(a, b).after;
     a = exchange(b, a).after;
-    const seen = (p: Phone) => ({ ...json(p.list), id: 'same', items: byId(p.list.items), kits: byId(p.kits) });
+    const seen = (p: Phone) => ({ ...json(p.list), id: 'same', items: byId(p.list.items), kits: byId(p.kits.map(asItGoesOut)) });
     expect(seen(a)).toEqual(seen(b));
   });
 });

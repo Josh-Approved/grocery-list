@@ -6,14 +6,19 @@
 
 jest.mock('../transport', () => ({ DropBoxTransport: class {}, RELAYS: [] }));
 const mockMeta: { [k: string]: string } = {};
+const mockSave = { fails: false };
 jest.mock('../../store/db', () => ({
   loadAllLists: async () => [],
   loadAllKits: async () => [],
   saveList: async () => {},
   deleteListFromDb: async () => {},
   putTombstone: async () => {},
-  saveKit: async () => {},
-  saveKits: async () => {},
+  saveKit: async () => {
+    if (mockSave.fails) throw new Error('disk full');
+  },
+  saveKits: async () => {
+    if (mockSave.fails) throw new Error('disk full');
+  },
   removeKitRow: async () => {},
   getSyncMeta: async (k: string) => mockMeta[k] ?? null,
   setSyncMeta: async (k: string, v: string) => void (mockMeta[k] = v),
@@ -122,15 +127,38 @@ test('with no kits on the list, connecting still replaces what this phone left t
   expect(kitsIn(A, wire(A).stored).at(-1)!.kits).toEqual([]);
 });
 
-test('a kit taken off a list is told to that list as deleted', () => {
+test('a kit taken off a list is told to that list as deleted, without what was in it', async () => {
   startSyncEngine();
   [A, B].forEach((l) => wire(l).connect());
   jest.advanceTimersByTime(700);
   clear();
   useKitsStore.getState().moveKit('A/a', '');
-  jest.advanceTimersByTime(700);
-  expect(kitsIn(A, wire(A).stored).at(-1)!.kits).toEqual([expect.objectContaining({ id: 'a', deletedAt: expect.any(Number) })]);
+  await jest.advanceTimersByTimeAsync(700);
+  const sent = kitsIn(A, wire(A).stored).at(-1)!.kits;
+  expect(sent).toEqual([
+    { id: 'a', name: '', nameUpdatedAt: 0, items: [], createdAt: expect.any(Number), updatedAt: expect.any(Number), deletedAt: expect.any(Number) },
+  ]);
   expect(wire(B).stored).toEqual([]);
+  // Here it is all still there, for Undo.
+  expect(useKitsStore.getState().getKit('A/a')).toMatchObject({ name: 'Kit a', items: [{ name: 'Salsa' }] });
+});
+
+test('that is not told before the kit in its new place is saved', async () => {
+  startSyncEngine();
+  wire(A).connect();
+  await jest.advanceTimersByTimeAsync(700);
+  clear();
+  mockSave.fails = true;
+  useKitsStore.getState().moveKit('A/a', '');
+  await jest.advanceTimersByTimeAsync(700);
+  flushSyncEngine();
+  wire(A).connect();
+  resyncNow(secret(A));
+  expect(kitsIn(A, [...wire(A).sent, ...wire(A).stored])).toEqual([]);
+  mockSave.fails = false;
+  useKitsStore.getState().createKit('Another');
+  await jest.advanceTimersByTimeAsync(700);
+  expect(kitsIn(A, wire(A).stored).at(-1)!.kits).toEqual([expect.objectContaining({ id: 'a', deletedAt: expect.any(Number) })]);
 });
 
 test('sharing a list sends none of the kits that are just yours', () => {

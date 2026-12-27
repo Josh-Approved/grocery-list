@@ -11,6 +11,13 @@
 /** Most text a note may have. One that is longer already is never cut. */
 export const MAX_NOTE = 500;
 
+/** The first MAX_NOTE characters, without half of an emoji at the end. */
+export function cutNote(note: string): string {
+  if (note.length <= MAX_NOTE) return note;
+  const half = /[\ud800-\udbff]$/;
+  return note.slice(0, MAX_NOTE).replace(half, '');
+}
+
 export interface Noted {
   note?: string;
   /** When the note was written, for the words that `noteOf` stands for. */

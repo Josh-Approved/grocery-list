@@ -203,6 +203,22 @@ describe('DropBoxTransport publish-rejection (NIP-20 OK-false)', () => {
 
     tr.close();
   });
+
+  test('whoever stored something is told once that a relay has it, and not when it was refused', () => {
+    const { tr, a, b } = openTransport(jest.fn());
+    const [first, second] = [jest.fn(), jest.fn()];
+    tr.publishStored('one', 'list', first);
+    const id = a.publishedEventId();
+    a.receive(['OK', id, false, 'rate-limited: slow down']);
+    expect(first).not.toHaveBeenCalled();
+    b.receive(['OK', id, true, '']);
+    a.receive(['OK', id, true, 'duplicate:']);
+    expect(first).toHaveBeenCalledTimes(1);
+    tr.publishStored('two', 'list', second);
+    b.receive(['OK', id, true, 'duplicate:']); // the first one again
+    expect(second).not.toHaveBeenCalled();
+    tr.close();
+  });
 });
 
 // ---------------------------------------------------------------------------
