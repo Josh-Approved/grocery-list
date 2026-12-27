@@ -221,8 +221,11 @@ export function makeLedger(): Ledger {
       // The kit was given a new id, its changes went there, and somebody deleted
       // that one. This one may be back since, as an old phone still had it.
       const wentAlong = (id: string) => [...earlierIds.keys()].some((next) => next !== id && earlierThan(next).has(id) && deletedIn(linked, next));
-      const isCurrent = (kit: Kit, part: string) => {
+      const isCurrent = (kit: Kit, part: string): boolean => {
         const shown = shownIn.get(kit)!.get(part);
+        const ofItem = part.replace(/note$/, 'item');
+        // The item was deleted, and its note with it.
+        if (!shown && ofItem !== part) return shownIn.get(kit)!.has(ofItem) && isCurrent(kit, ofItem);
         const c = shown && showing(changesTo(mark, part), shown);
         return c !== undefined && laterIn(kit, c).length === 0;
       };

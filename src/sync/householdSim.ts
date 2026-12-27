@@ -652,7 +652,7 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     for (const secret of where.filter((s) => spots.includes(s))) {
       ledger.putBack(secret, kit.id, p.name);
       // Unless somebody else deleted it as well.
-      if (!deletions.some(([s, id]) => s === secret && id === kit.id)) removed.delete(`${mark} ${secret}`);
+      if (!deletions.some(([s, , its]) => s === secret && its === mark)) removed.delete(`${mark} ${secret}`);
     }
   }
 
@@ -712,7 +712,7 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     if (!moved || moved.deletedAt != null) out.lost.push(`${p.name} moved ${mark} and it was gone`);
     else if (!sameContents(moved, kit)) out.changed.push(`${p.name} moved ${mark} and it was different`);
     // The same kit was there already: then nothing new was put there.
-    else if (!before.some((k) => k.id === moved.id && k.place === moved.place)) putAt(moved, [secret]);
+    else if (!before.some((k) => k.deletedAt == null && markOf(k) === mark && spotsOf(p, k).includes(secret))) putAt(moved, [secret]);
   }
 
   /** Bring back the kits from a file, some of which may still be here. */
