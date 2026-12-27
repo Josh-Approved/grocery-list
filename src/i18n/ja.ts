@@ -210,6 +210,11 @@ const ja = {
     share: '共有',
     summaryWhere: '{name}、{items}、{where}',
     listEmpty: 'このリストにはまだキットがありません。',
+    addedRaisedOther: '{count}件を追加し、{raised}の数量を増やしました。',
+    addedOneRaised: '{raised}の数量を増やしました。',
+    againTitle: '「{name}」をもう一度追加しますか？',
+    againBody: 'まだこのリストにあるため、もう一度追加すると数量が増えます。',
+    again: 'もう一度追加',
   },
   settings: {
     exportLists: 'リストとキットを書き出す',

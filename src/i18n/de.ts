@@ -211,6 +211,11 @@ const de = {
     share: 'Teilen',
     summaryWhere: '{name}, {items}, {where}',
     listEmpty: 'Noch keine Sets auf dieser Liste.',
+    addedRaisedOther: '{count} Artikel hinzugefügt, höhere Menge: {raised}.',
+    addedOneRaised: 'Menge erhöht: {raised}.',
+    againTitle: '{name} noch einmal hinzufügen?',
+    againBody: 'Es steht noch auf dieser Liste, also erhöht erneutes Hinzufügen die Mengen.',
+    again: 'Noch einmal hinzufügen',
   },
   settings: {
     exportLists: 'Listen und Sets exportieren',

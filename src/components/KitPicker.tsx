@@ -1,9 +1,10 @@
 /**
  * KitPicker — the "Kits" tab inside the list Add-items sheet.
  *
- * Lists every kit you've built; tapping one drops all its ingredients onto the
- * current list in a single tap, with their remembered quantities + aisles.
- * Numbers of items already on the list add up, and the add is undoable. You
+ * Lists this list's own kits first, then your others; tapping one drops all its
+ * ingredients onto the current list in a single tap, with their remembered
+ * quantities, notes + aisles. Numbers of items already on the list add up, and
+ * the add is undoable. A kit that is still waiting on the list asks first. You
  * don't build kits here — that's the Kits tab — you select them.
  *
  * Cross-platform: pure RN, design-system tokens. Lives inside a parent that
@@ -11,15 +12,16 @@
  */
 
 import React, { useCallback, useMemo, useState } from 'react';
-import { View, Text, Pressable, FlatList, StyleSheet } from 'react-native';
+import { AccessibilityInfo, View, Text, Pressable, FlatList, StyleSheet } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Plus } from 'lucide-react-native';
 import { Snackbar } from './Snackbar';
+import { useConfirm } from './Dialogs';
 import { useListsStore } from '../store/lists';
 import { useKitsStore } from '../store/kits';
-import { addKitToList } from '../store/kitAdds';
-import { visibleItems } from '../data/list';
-import { kitItemCount, kitKey, visibleKitItems, visibleKits, type Kit } from '../data/kit';
+import { addKitToList, isKitWaiting, useKitAddsStore, type KitAdded } from '../store/kitAdds';
+import { kitsForList } from '../store/kitPlaces';
+import { kitKey, visibleKitItems, type Kit } from '../data/kit';
 import { t } from '../i18n';
 import {
   useTheme,
@@ -38,30 +40,43 @@ interface Props {
 
 const PREVIEW_NAMES = 3;
 
+/** The first few names, and how many more. */
+function shortList(names: string[]): string {
+  const first = names.slice(0, PREVIEW_NAMES).join(', ');
+  const extra = names.length - PREVIEW_NAMES;
+  return extra > 0 ? t('kits.previewMore', { names: first, count: extra }) : first;
+}
+
+function addedMessage({ count, raised }: KitAdded): string {
+  if (raised.length === 0) {
+    return t(count === 1 ? 'kits.addedOne' : 'kits.addedOther', { count });
+  }
+  return t(count === 1 ? 'kits.addedOneRaised' : 'kits.addedRaisedOther', {
+    count,
+    raised: shortList(raised),
+  });
+}
+
 export default function KitPicker({ listId }: Props) {
   const { c } = useTheme();
   const s = makeStyles(c);
 
-  const list = useListsStore((st) => st.lists.find((l) => l.id === listId));
+  const lists = useListsStore((st) => st.lists);
   const kits = useKitsStore((st) => st.kits);
+  const confirm = useConfirm();
 
   const [snack, setSnack] = useState<{
     message: string;
     undo?: () => void;
   } | null>(null);
 
-  const data = useMemo(
-    () => visibleKits(kits).sort((a, b) => b.updatedAt - a.updatedAt),
-    [kits]
-  );
+  const data = useMemo(() => {
+    const newest = [...kits].sort((a, b) => b.updatedAt - a.updatedAt);
+    const { here, others } = kitsForList(newest, lists, listId);
+    return [...here, ...others];
+  }, [kits, lists, listId]);
 
-  const activeNames = useMemo(
-    () =>
-      new Set((list ? visibleItems(list) : []).map((it) => it.name.toLowerCase())),
-    [list]
-  );
-
-  const addKit = useCallback(
+  const put = useCallback(
     (kit: Kit) => {
       const done = addKitToList(listId, kitKey(kit));
       if (done.empty) {
@@ -73,12 +88,28 @@ export default function KitPicker({ listId }: Props) {
         setSnack({ message: t('kits.allPresent') });
         return;
       }
-      setSnack({
-        message: t(done.count === 1 ? 'kits.addedOne' : 'kits.addedOther', { count: done.count }),
-        undo: done.undo,
-      });
+      const message = addedMessage(done);
+      AccessibilityInfo.announceForAccessibility(message);
+      setSnack({ message, undo: done.undo });
     },
     [listId]
+  );
+
+  const addKit = useCallback(
+    (kit: Kit) => {
+      const list = useListsStore.getState().lists.find((l) => l.id === listId);
+      if (!list || !isKitWaiting(useKitAddsStore.getState().adds, list, kitKey(kit))) {
+        put(kit);
+        return;
+      }
+      confirm.open({
+        title: t('kits.againTitle', { name: kit.name }),
+        message: t('kits.againBody'),
+        confirmLabel: t('kits.again'),
+        onConfirm: () => put(kit),
+      });
+    },
+    [listId, put, confirm]
   );
 
   const renderItem = useCallback(
@@ -150,6 +181,7 @@ export default function KitPicker({ listId }: Props) {
         onAction={snack?.undo}
         onDismiss={() => setSnack(null)}
       />
+      {confirm.element}
     </View>
   );
 }

@@ -209,6 +209,11 @@ const fr = {
     share: 'Partager',
     summaryWhere: '{name}, {items}, {where}',
     listEmpty: "Aucun kit sur cette liste pour l'instant.",
+    addedRaisedOther: '{count} articles ajoutés, quantité augmentée : {raised}.',
+    addedOneRaised: 'Quantité augmentée : {raised}.',
+    againTitle: 'Ajouter {name} encore une fois ?',
+    againBody: "Il est encore sur cette liste : l'ajouter de nouveau augmente les quantités.",
+    again: 'Ajouter encore',
   },
   settings: {
     exportLists: 'Exporter les listes et les kits',

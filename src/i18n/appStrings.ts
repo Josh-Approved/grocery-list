@@ -242,6 +242,11 @@ export const APP_STRINGS = {
     share: 'Share',
     summaryWhere: '{name}, {items}, {where}',
     listEmpty: 'No kits on this list yet.',
+    addedRaisedOther: 'Added {count} items, including more {raised}.',
+    addedOneRaised: 'Added more {raised}.',
+    againTitle: 'Add {name} again?',
+    againBody: "It's still on this list, so adding it again raises the numbers.",
+    again: 'Add again',
   },
   // Extends the shell settings namespace (title/appearance/theme*/language*/
   // yourData/about/export/import/nothingImported/couldntExport/couldntRead).

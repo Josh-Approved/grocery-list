@@ -208,6 +208,11 @@ const it = {
     share: 'Condividi',
     summaryWhere: '{name}, {items}, {where}',
     listEmpty: 'Ancora nessun kit in questa lista.',
+    addedRaisedOther: '{count} articoli aggiunti, quantità aumentata: {raised}.',
+    addedOneRaised: 'Quantità aumentata: {raised}.',
+    againTitle: 'Aggiungere di nuovo {name}?',
+    againBody: 'È ancora in questa lista, quindi aggiungerlo di nuovo aumenta le quantità.',
+    again: 'Aggiungi di nuovo',
   },
   settings: {
     exportLists: 'Esporta liste e kit',
