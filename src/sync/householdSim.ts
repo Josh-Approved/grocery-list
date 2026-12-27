@@ -624,6 +624,10 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
       ledger.takenAway(secret, kit.id, p.name);
     }
     return () => {
+      // One that stayed when its list was deleted, and that is on another list too,
+      // isn't shown twice. So this was that one as well.
+      const mine = `${mark} ${alone(p)}`;
+      if (leftWith.has(mine) && !kitsOf(p).some((k) => markOf(k) === mark && spotsOf(p, k)[0] === alone(p))) removed.add(mine);
       // Copies elsewhere may go on under a new id.
       for (const twin of twins) {
         const now = p.app.kits.getState().kits.find((k) => k.place === twin.place && k.id === twin.id);
@@ -968,7 +972,7 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
       if (!spots.has(alone(p)) || removed.has(`${mark} ${alone(p)}`)) continue;
       out.mineChecked++;
       if (here.has(mark)) continue;
-      const onList = secretsOf(p).some((s) => placesOf(p).get(mark)?.has(s) || (spots.has(s) && everRemoved.has(`${mark} ${s}`)));
+      const onList = secretsOf(p).some((s) => placesOf(p).get(mark)?.has(s) || (spots.has(s) && [...together(s)].some((one) => everRemoved.has(`${mark} ${one}`))));
       if (!onList || !leftWith.has(`${mark} ${alone(p)}`)) out.lost.push(`${mark}, which is just theirs, is gone on ${p.name}`);
     }
     checkContents(p, alone(p));
