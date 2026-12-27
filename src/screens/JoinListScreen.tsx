@@ -43,7 +43,7 @@ export default function JoinListScreen({ route, navigation }: Props) {
   };
   const join = () => {
     const listId = joinShared(secret);
-    if (listId) navigation.dispatch(openListOverHome(listId));
+    if (listId) navigation.dispatch(openListOverHome(listId, secret));
     else notNow();
   };
 

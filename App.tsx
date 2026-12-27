@@ -46,7 +46,7 @@ import Credits from './src/components/Credits';
 import { startSyncEngine, stopSyncEngine, flushSyncEngine } from './src/sync';
 import { drainPendingSiriItems, startSiriListSync } from './src/siri';
 import { useShareLinkIntake } from './src/sync/shareIntake';
-import { askAbout, inviteTarget } from './src/navigation/invites';
+import { askAbout, askToJoin, inviteTarget } from './src/navigation/invites';
 import { t } from './src/i18n';
 import type { WhatsNew } from './src/store/whatsNew';
 import { IOS_APP_STORE_ID, ANDROID_PACKAGE } from './src/lib/links';
@@ -219,7 +219,7 @@ export default function App() {
         return true;
       }
       if (Date.now() - (readyAt.current ?? Infinity) < SPLASH_MS) return false;
-      navigationRef.navigate('JoinList', { secret });
+      navigationRef.dispatch(askToJoin(secret));
       return true;
     },
     onBadLink: () =>

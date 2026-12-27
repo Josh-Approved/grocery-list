@@ -28,7 +28,7 @@ jest.mock('../../store/db', () => ({
 }));
 
 import JoinListScreen from '../JoinListScreen';
-import { askAbout, inviteTarget } from '../../navigation/invites';
+import { askAbout, askToJoin, inviteTarget } from '../../navigation/invites';
 import { useListsStore } from '../../store/lists';
 import { makeList } from '../../data/list';
 import { newSecret } from '../../sync/crypto';
@@ -57,7 +57,7 @@ async function ask(): Promise<void> {
     </SafeAreaProvider>
   );
   await act(async () => nav.navigate('Share'));
-  await act(async () => nav.navigate('JoinList', { secret }));
+  await act(async () => nav.dispatch(askToJoin(secret)));
 }
 
 beforeEach(() => {
@@ -93,6 +93,45 @@ it('joins and opens the list on yes, with home behind it', async () => {
   expect(nav.getCurrentRoute()?.name).toBe('Tabs');
   // This phone is on it now: the same link opens it, no question.
   expect(inviteTarget(secret, lists())).toBe(joined.id);
+});
+
+describe('a second invite while the first is still being asked about', () => {
+  const other = newSecret();
+  const asked = () => (nav.getRootState()?.routes ?? []).filter((r) => r.name === 'JoinList').map((r) => (r.params as { secret: string }).secret);
+  const press = (name: string) => userEvent.setup().press(screen.getAllByRole('button', { name }).at(-1)!);
+  const joined = (key: string) => lists().find((l) => l.shareIdentity?.secret === key);
+
+  it('leaves the first one there: each gets its own answer', async () => {
+    await ask();
+    await act(async () => nav.dispatch(askToJoin(other)));
+    expect(asked()).toEqual([secret, other]);
+    await press('Not now');
+    expect(asked()).toEqual([secret]);
+    await press('Join');
+    expect(joined(secret)).toBeDefined();
+    expect(joined(other)).toBeUndefined();
+  });
+
+  it('a yes to one opens that list with the other question still on it', async () => {
+    await ask();
+    await act(async () => nav.dispatch(askToJoin(other)));
+    await press('Join');
+    expect(joined(other)).toBeDefined();
+    expect(joined(secret)).toBeUndefined();
+    expect(asked()).toEqual([secret]);
+    expect(nav.getCurrentRoute()?.name).toBe('JoinList');
+    await press('Not now');
+    expect(nav.getCurrentRoute()).toMatchObject({ name: 'ListDetail', params: { listId: joined(other)!.id } });
+  });
+
+  it('the same one twice is asked once', async () => {
+    await ask();
+    await act(async () => nav.dispatch(askToJoin(secret)));
+    expect(asked()).toEqual([secret]);
+    await act(async () => nav.dispatch(askToJoin(other)));
+    await act(async () => nav.dispatch(askToJoin(secret)));
+    expect(asked()).toEqual([other, secret]);
+  });
 });
 
 it('has no question for a key that cannot work', () => {
