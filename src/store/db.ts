@@ -237,8 +237,7 @@ export async function loadAllLists(): Promise<unknown[]> {
 }
 
 export async function saveList(list: GroceryList): Promise<void> {
-  const db = await getDb();
-  await retryPlacing(db);
+  const db = await writable();
   await db.runAsync(
     `INSERT OR REPLACE INTO lists
        (id, name, nameUpdatedAt, items, categoryOrder, shareIdentity, createdAt, updatedAt, extra)
@@ -258,7 +257,7 @@ export async function saveList(list: GroceryList): Promise<void> {
 }
 
 export async function deleteListFromDb(id: string): Promise<void> {
-  const db = await getDb();
+  const db = await writable();
   await db.runAsync('DELETE FROM lists WHERE id = ?', [id]);
 }
 
@@ -372,14 +371,28 @@ async function hasTable(db: SQLite.SQLiteDatabase, name: string): Promise<boolea
   return rows.length > 0;
 }
 
-async function retryPlacing(db: SQLite.SQLiteDatabase): Promise<void> {
-  if (!unplaced) return;
-  try {
-    await placeOldKits(db, unplaced, true);
-    unplaced = null;
-  } catch {
-    // The next save, or the next launch, tries again.
+let placing: Promise<void> | null = null;
+
+/**
+ * The database, ready for a change to a list or a kit. If the kits couldn't be
+ * given their places at launch, that is tried again first. Saving and removing
+ * both start here: were one to wait longer than the other, a list deleted right
+ * after an edit would be saved again after it was removed.
+ */
+async function writable(): Promise<SQLite.SQLiteDatabase> {
+  const db = await getDb();
+  if (unplaced) {
+    placing ??= placeOldKits(db, unplaced, true)
+      .then(() => {
+        unplaced = null;
+      })
+      .catch(() => {}) // the next change, or the next launch, tries again
+      .finally(() => {
+        placing = null;
+      });
+    await placing;
   }
+  return db;
 }
 
 /** Every saved kit, unchecked (see rowToList). The first call after an update
@@ -426,8 +439,7 @@ export async function saveKit(kit: Kit): Promise<void> {
 /** Save the few kits of one action in one step: all of them or none. */
 export async function saveKits(kits: Kit[]): Promise<void> {
   if (kits.length === 0) return;
-  const db = await getDb();
-  await retryPlacing(db);
+  const db = await writable();
   await db.runAsync(
     `INSERT OR REPLACE INTO placed_kits
        (place, id, name, nameUpdatedAt, items, createdAt, updatedAt, deletedAt, extra)
@@ -448,7 +460,7 @@ export async function saveKits(kits: Kit[]): Promise<void> {
 
 /** Remove a kit's row for good. Only for a kit that has been saved elsewhere. */
 export async function removeKitRow(place: string, id: string): Promise<void> {
-  const db = await getDb();
+  const db = await writable();
   await db.runAsync('DELETE FROM placed_kits WHERE place = ? AND id = ?', [place, id]);
 }
 

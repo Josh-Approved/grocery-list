@@ -256,6 +256,19 @@ describe('nothing is lost', () => {
     expect(placed()).toEqual(['/k1']);
   });
 
+  test.each([false, true])('a list deleted right after an edit stays deleted (after a failed try: %s)', async (failed) => {
+    oldList('home', KEY(1));
+    oldList('work', KEY(2));
+    oldKit('k1');
+    if (failed) disk().failOn = /BEGIN/;
+    const app = await launch();
+    disk().failOn = null;
+    app.lists.getState().addItem('work', 'Milk');
+    app.lists.getState().deleteList('work');
+    await wait();
+    expect(disk().rows('SELECT id FROM lists').map((r) => r.id)).toEqual(['home']);
+  });
+
   test('an edit made after a failed try survives the next one', async () => {
     oldList('home', KEY(1));
     oldKit('k1');
