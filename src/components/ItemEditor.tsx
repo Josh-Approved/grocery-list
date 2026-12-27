@@ -37,6 +37,7 @@ import { Stepper } from './Stepper';
 import { useListsStore } from '../store/lists';
 import { useAccountStore } from '../store/account';
 import { MAX_QTY, type GroceryItem } from '../data/list';
+import { MAX_NOTE } from '../data/note';
 import { DEFAULT_CATEGORY_ORDER, categoryLabel } from '../data/categories';
 import { t } from '../i18n';
 import {
@@ -70,6 +71,9 @@ export function useItemEditor(): {
   const [target_, setTarget] = useState<EditTarget | null>(null);
   const [name, setName] = useState('');
   const [note, setNote] = useState('');
+  // What the fields showed when the sheet opened. A field left alone is not
+  // written back, or it would undo a change that arrived while the sheet was up.
+  const [opened, setOpened] = useState({ name: '', note: '' });
   // Inline "create a new aisle" affordance within the aisle picker.
   const [addingAisle, setAddingAisle] = useState(false);
   const [aisleDraft, setAisleDraft] = useState('');
@@ -99,6 +103,7 @@ export function useItemEditor(): {
       ?.items.find((i) => i.id === cfg.itemId);
     setName(found?.name ?? '');
     setNote(found?.note ?? '');
+    setOpened({ name: found?.name ?? '', note: found?.note ?? '' });
     setAddingAisle(false);
     setAisleDraft('');
     setTarget(cfg);
@@ -127,10 +132,10 @@ export function useItemEditor(): {
         const nextName = name.trim();
         // Only write when actually changed — an unchanged close shouldn't bump
         // updatedAt and ripple a no-op through sync.
-        if (nextName && nextName !== live.name) {
+        if (nextName && nextName !== opened.name && nextName !== live.name) {
           setItemName(cur.listId, cur.itemId, nextName);
         }
-        if (note.trim() !== (live.note ?? '')) {
+        if (note !== opened.note && note.trim() !== (live.note ?? '')) {
           setItemNote(cur.listId, cur.itemId, note);
         }
       }
@@ -138,7 +143,7 @@ export function useItemEditor(): {
     setAddingAisle(false);
     setAisleDraft('');
     setTarget(null);
-  }, [target_, name, note, setItemName, setItemNote]);
+  }, [target_, name, note, opened, setItemName, setItemNote]);
 
   const handleDelete = useCallback(() => {
     const cur = target_;
@@ -220,6 +225,7 @@ export function useItemEditor(): {
                   placeholder={t('detail.notePlaceholder')}
                   placeholderTextColor={c.fgMuted}
                   multiline
+                  maxLength={Math.max(MAX_NOTE, opened.note.length)}
                   accessibilityLabel={t('detail.noteTitle')}
                 />
 

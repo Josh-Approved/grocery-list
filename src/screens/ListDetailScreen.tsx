@@ -363,6 +363,10 @@ export default function ListDetailScreen({ route, navigation }: Props) {
         );
       }
       const it = row.item;
+      const spoken =
+        it.quantity > 1
+          ? t('detail.itemWithQtyA11y', { name: it.name, count: it.quantity })
+          : it.name;
       return (
         <SwipeRow
           onDelete={() => removeWithUndo(it)}
@@ -376,12 +380,7 @@ export default function ListDetailScreen({ route, navigation }: Props) {
             accessibilityRole="checkbox"
             accessibilityState={{ checked: it.checked }}
             accessibilityLabel={
-              it.quantity > 1
-                ? t('detail.itemWithQtyA11y', {
-                    name: it.name,
-                    count: it.quantity,
-                  })
-                : it.name
+              it.note ? t('detail.itemNoteA11y', { item: spoken, note: it.note }) : spoken
             }
           >
             <Text style={[s.itemName, it.checked && s.itemNameChecked]}>

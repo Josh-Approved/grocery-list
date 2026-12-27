@@ -144,6 +144,7 @@ export const APP_STRINGS = {
       dayAgo: '1 day ago',
       daysAgo: '{n} days ago',
     },
+    itemNoteA11y: '{item}, note {note}',
   },
   share: {
     shareThis: 'Share this list',

@@ -11,7 +11,7 @@
  */
 
 import React from 'react';
-import { render, screen, userEvent } from '@testing-library/react-native';
+import { act, render, screen, userEvent } from '@testing-library/react-native';
 import { View, Text, Pressable, Dimensions, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -201,6 +201,19 @@ describe('useItemEditor', () => {
     await user.press(screen.getByRole('button', { name: 'Done' }));
 
     expect(curItem().note).toBe('the big one');
+  });
+
+  it('shows every line of a note, and an untouched one keeps what arrived meanwhile', async () => {
+    seed({ note: '500 g \u00b7 Lasagna\nthe big one' });
+    const user = userEvent.setup();
+    await render(wrap(<Harness />));
+    await openEditor(user);
+    expect(screen.getByLabelText('Note').props.value).toBe('500 g \u00b7 Lasagna\nthe big one');
+
+    await act(async () => useListsStore.getState().setNote(LIST_ID, ITEM_ID, 'from the other phone'));
+    await user.press(screen.getByRole('button', { name: 'Done' }));
+
+    expect(curItem().note).toBe('from the other phone');
   });
 
   it('closes via the scrim (Close) committing pending edits', async () => {
