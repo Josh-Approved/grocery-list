@@ -1,0 +1,716 @@
+/**
+ * Households of old and new phones, for tests. NOT a test file.
+ *
+ * Every phone runs the real code: its own stores, sync engine and database
+ * (SQLite in memory). An old phone runs what shipped in 1.0.15
+ * (qa/compat/phone-1.0.15), this version is the other kind, and an old phone
+ * can update in the middle, on the database it has. Between them is a drop box
+ * that keeps each phone's latest copy, sends live copies on, delivers late and
+ * out of order, loses some live ones, and hears nothing from a phone that is
+ * offline. What goes over the wire is sealed and opened as in real life.
+ *
+ * What is counted:
+ *   lost       a kit that is gone from somewhere, though nobody took it away there
+ *   crossed    a kit that this version sent to a list it was never on
+ *   justYou    a kit that is one person's own, sent to anyone at all
+ *   cameBack   a kit that is there again after it was deleted or moved away, though
+ *              nobody else had changed it. Only counted among new phones: an old
+ *              one can bring a kit back from another of its lists.
+ *   disagree   phones on one list that show different things when all is quiet
+ * An old phone keeps one pile of kits for all its lists. It passes every kit on
+ * to all of them, and a deletion too. That can't be prevented, so it is counted
+ * apart, as `passedOn` and `goneAlong`. What this version can prevent does count
+ * as lost: whoever deletes a kit on one list, and has it on another list too,
+ * keeps that one.
+ */
+
+import type { GroceryList } from '../data/list';
+import type { Kit } from '../data/kit';
+import { rng } from './simHarness';
+import { makeFakeSqlite, type FakeSqlite } from '../store/fakeSqlite';
+
+type Lists = typeof import('../store/lists').useListsStore;
+type Kits = typeof import('../store/kits').useKitsStore;
+type Engine = typeof import('./index');
+type Clock = typeof import('./clock');
+type Crypto = typeof import('./crypto');
+
+interface App {
+  old: boolean;
+  lists: Lists;
+  kits: Kits;
+  engine: Engine;
+  clock: Clock;
+  adds?: typeof import('../store/kitAdds');
+  /** The statements that made this version's tables, to repeat on a new disk. */
+  setup: string[];
+  /** The database this app is running on now. */
+  disk: FakeSqlite | null;
+}
+
+interface Post {
+  channel: string;
+  from: string;
+  slot: string;
+  ct: string;
+  at: number;
+}
+
+interface Subscription {
+  phone: Phone;
+  author: string;
+  channel: string;
+  onMessage: (ct: string, at?: number, from?: string) => void;
+  onReconnect: () => void;
+  onStatus: (n: number) => void;
+}
+
+interface Phone {
+  name: string;
+  slot: number;
+  app: App;
+  disk: FakeSqlite;
+  skew: number;
+  online: boolean;
+  subs: Map<string, Subscription>;
+  inbox: (() => void)[];
+  /** Every list it was on while it was old. */
+  piled: Set<string>;
+}
+
+export interface Options {
+  seed: number;
+  /** Which phones there are at the start, and whether old ones may update.
+   *  `new`: every phone updates at once, before anything else happens. */
+  mix: 'new' | 'mixed' | 'updating';
+  steps?: number;
+}
+
+export interface Outcome {
+  lost: string[];
+  crossed: string[];
+  justYou: string[];
+  cameBack: string[];
+  disagree: string[];
+  passedOn: number;
+  goneAlong: number;
+  /** Kits looked at when counting, so that 0 lost says something. */
+  kitsChecked: number;
+  deletionsChecked: number;
+  /** Lists that at least two phones were on at the end, so were compared. */
+  compared: number;
+  updates: number;
+  messages: number;
+  /** Still talking after everyone stopped touching their phones. */
+  restless: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// One clock, one timer queue, one app per phone and version
+// ---------------------------------------------------------------------------
+
+const START = 1_750_000_000_000;
+let now = START;
+let active: Phone | null = null;
+interface Timer {
+  id: number;
+  at: number;
+  phone: Phone | null;
+  fn: () => void;
+}
+let timers: Timer[] = [];
+let nextTimer = 1;
+
+/** The disk of whichever app asks. Set while its code runs. */
+let opening: App | null = null;
+
+export const fakeExpoSqlite = {
+  openDatabaseAsync: async () => {
+    const app = opening!;
+    const on = () => app.disk!.db;
+    return {
+      execAsync: (sql: string) => {
+        if (/CREATE TABLE|ALTER TABLE/.test(sql)) app.setup.push(sql);
+        return on().execAsync(sql);
+      },
+      getAllAsync: (sql: string, params?: unknown[]) => on().getAllAsync(sql, params),
+      getFirstAsync: (sql: string, params?: unknown[]) => on().getFirstAsync(sql, params),
+      runAsync: (sql: string, params?: unknown[]) => on().runAsync(sql, params),
+    };
+  },
+};
+
+/** Replace the clock and the timers. Returns how to put them back. */
+export function installSimTime(): () => void {
+  const real = { now: Date.now, set: globalThis.setTimeout, clear: globalThis.clearTimeout };
+  Date.now = () => now + (active?.skew ?? 0);
+  globalThis.setTimeout = ((fn: () => void, ms = 0) => {
+    const id = nextTimer++;
+    timers.push({ id, at: now + ms, phone: active, fn });
+    return id;
+  }) as unknown as typeof setTimeout;
+  globalThis.clearTimeout = ((id: number) => {
+    timers = timers.filter((t) => t.id !== id);
+  }) as unknown as typeof clearTimeout;
+  return () => {
+    Date.now = real.now;
+    globalThis.setTimeout = real.set;
+    globalThis.clearTimeout = real.clear;
+  };
+}
+
+/** Let promises that wait on nothing but each other finish. */
+const settled = () => new Promise<void>((r) => setImmediate(r));
+
+function as<T>(phone: Phone, work: () => T): T {
+  const before = active;
+  active = phone;
+  try {
+    return work();
+  } finally {
+    active = before;
+  }
+}
+
+function pass(ms: number): void {
+  const until = now + ms;
+  for (;;) {
+    const due = timers.filter((t) => t.at <= until).sort((a, b) => a.at - b.at || a.id - b.id)[0];
+    if (!due) break;
+    timers = timers.filter((t) => t !== due);
+    now = Math.max(now, due.at);
+    if (due.phone) as(due.phone, due.fn);
+    else due.fn();
+  }
+  now = until;
+}
+
+const apps = new Map<string, App>();
+let crypto: Crypto;
+
+/** Each phone's code is loaded once per version and reused between households:
+ *  loading it for each of thousands of them takes minutes. */
+function appFor(slot: number, old: boolean): App {
+  const key = `${slot}${old ? 'old' : 'new'}`;
+  const known = apps.get(key);
+  if (known) return known;
+  let app!: App;
+  jest.isolateModules(() => {
+    app = old
+      ? {
+          old,
+          lists: require('../../qa/compat/phone-1.0.15/store/lists').useListsStore,
+          kits: require('../../qa/compat/phone-1.0.15/store/kits').useKitsStore,
+          engine: require('../../qa/compat/phone-1.0.15/sync/index'),
+          clock: require('../../qa/compat/phone-1.0.15/sync/clock'),
+          setup: [],
+          disk: null,
+        }
+      : {
+          old,
+          lists: require('../store/lists').useListsStore,
+          kits: require('../store/kits').useKitsStore,
+          engine: require('./index'),
+          clock: require('./clock'),
+          adds: require('../store/kitAdds'),
+          setup: [],
+          disk: null,
+        };
+    crypto ??= require('./crypto');
+  });
+  apps.set(key, app);
+  return app;
+}
+
+// ---------------------------------------------------------------------------
+// A household
+// ---------------------------------------------------------------------------
+
+const live = <T extends { deletedAt?: number }>(rows: T[]): T[] => rows.filter((r) => r.deletedAt == null);
+/** A kit's first item says which kit it is, whatever ids and names it gets. */
+const markOf = (kit: Kit): string | undefined => kit.items.find((it) => it.name.startsWith('#'))?.name;
+
+const kitText = (k: Kit): string =>
+  JSON.stringify([
+    k.id,
+    k.name,
+    live(k.items)
+      .map((it) => [it.id, it.name, it.quantity, it.note ?? ''].join('|'))
+      .sort(),
+  ]);
+const listText = (l: GroceryList): string =>
+  JSON.stringify([
+    l.name,
+    live(l.items)
+      .map((it) => [it.name.trim().toLowerCase(), it.quantity, it.checked, it.note ?? ''].join('|'))
+      .sort(),
+  ]);
+
+export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<Outcome> {
+  const rand = rng(seed);
+  const pick = <T>(xs: T[]): T | undefined => xs[Math.floor(rand() * xs.length)];
+  const chance = (p: number) => rand() < p;
+
+  const out: Outcome = {
+    lost: [], crossed: [], justYou: [], cameBack: [], disagree: [], passedOn: 0, goneAlong: 0, kitsChecked: 0, deletionsChecked: 0, compared: 0, updates: 0, messages: 0, restless: false,
+  };
+  now = START + seed * 1000;
+  timers = [];
+  let marks = 0;
+
+  const box = new Map<string, Post>();
+  const secrets: string[] = [];
+  const channelName = new Map<string, string>();
+  /** mark → the lists it may be on. Lists are named by their secret. */
+  const allowed = new Map<string, Set<string>>();
+  /** `mark` + `secret` where someone took the kit away, and who. */
+  const removed = new Set<string>();
+  /** The same by the kit's id, as [secret, id, mark, who]. */
+  let deletions: [string, string, string, Phone][] = [];
+  /** `mark` + `secret` of a copy that has to survive a deletion elsewhere. */
+  const spared = new Set<string>();
+  const changedBy = new Map<string, Set<Phone>>();
+  /** `mark` + `secret` of every kit that left a phone for a list. */
+  const sent = new Set<string>();
+  /** Lists that one old phone was on: it makes one pile of them. */
+  let linked: Set<string>[] = [];
+
+  const phones: Phone[] = [];
+  const count = mix === 'new' ? 2 + Math.floor(rand() * 2) : 2 + Math.floor(rand() * 3);
+
+  const listsOf = (p: Phone) => p.app.lists.getState().lists;
+  const secretsOf = (p: Phone) =>
+    listsOf(p).flatMap((l) => (l.shareIdentity ? [l.shareIdentity.secret] : []));
+  const keyOf = (p: Phone, k: Kit) => (p.app.old || !k.place ? k.id : `${k.place}/${k.id}`);
+  const secretOf = (p: Phone, k: Kit) =>
+    listsOf(p).find((l) => k.place !== undefined && l.id === k.place)?.shareIdentity?.secret;
+  const together = (secret: string): Set<string> => {
+    const all = new Set([secret]);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const group of linked) {
+        if ([...group].some((s) => all.has(s)) && [...group].some((s) => !all.has(s))) {
+          group.forEach((s) => all.add(s));
+          grew = true;
+        }
+      }
+    }
+    return all;
+  };
+  const allow = (mark: string, secret: string) => {
+    if (!allowed.has(mark)) allowed.set(mark, new Set());
+    allowed.get(mark)!.add(secret);
+  };
+  /** An old phone's pile goes to every list it is on. */
+  const oldPile = (p: Phone) => {
+    if (!p.app.old) return;
+    const mine = secretsOf(p);
+    mine.forEach((s) => p.piled.add(s));
+    if (!linked.includes(p.piled)) linked.push(p.piled);
+    for (const k of p.app.kits.getState().kits) {
+      const mark = markOf(k);
+      if (!mark) continue;
+      for (const s of mine) {
+        if (k.deletedAt != null) removed.add(`${mark} ${s}`);
+        allow(mark, s);
+      }
+    }
+  };
+
+  // --- the drop box ---------------------------------------------------------
+
+  function inspect(p: Phone, channel: string, ct: string): void {
+    const secret = channelName.get(channel)!;
+    const text = crypto.open(secret, ct);
+    const message = text ? JSON.parse(text) : null;
+    if (message?._sync !== 'kits') return;
+    for (const kit of message.kits as Kit[]) {
+      const mark = markOf(kit) ?? '?';
+      sent.add(`${mark} ${secret}`);
+      if (p.app.old) continue;
+      const say = `${p.name} sent ${mark} to list ${secrets.indexOf(secret)}`;
+      if ('place' in kit) out.crossed.push(`${say} with its place`);
+      const lists = allowed.get(mark);
+      const isHere = p.app.kits.getState().kits.some((k) => k.id === kit.id && secretOf(p, k) === secret);
+      if (!lists || !isHere) out.justYou.push(say);
+      else if (!lists.has(secret)) {
+        if ([...together(secret)].some((s) => lists.has(s))) out.passedOn++;
+        else out.crossed.push(say);
+      }
+    }
+  }
+
+  function send(sub: Subscription, ct: string, slot: string | null): void {
+    const { phone, channel, author } = sub;
+    if (!phone.online || phone.subs.get(channel) !== sub) return;
+    out.messages++;
+    inspect(phone, channel, ct);
+    const post: Post = { channel, from: author, slot: slot ?? '', ct, at: now };
+    if (slot) box.set(`${channel}|${author}|${slot}`, post);
+    for (const other of phones) {
+      if (other === phone || !other.online) continue;
+      if (!slot && chance(0.15)) continue; // a live copy got lost
+      deliver(other, post);
+    }
+  }
+
+  function deliver(to: Phone, post: Post): void {
+    const sub = to.subs.get(post.channel);
+    if (!sub) return;
+    to.inbox.push(() => {
+      if (to.subs.get(post.channel) === sub) sub.onMessage(post.ct, post.at, post.from);
+    });
+  }
+
+  function connect(sub: Subscription): void {
+    as(sub.phone, () => {
+      sub.onStatus(1);
+      sub.onReconnect();
+    });
+    for (const post of box.values()) {
+      if (post.channel === sub.channel && post.from !== sub.author) deliver(sub.phone, post);
+    }
+  }
+
+  function read(p: Phone): void {
+    if (p.inbox.length === 0) return;
+    const at = chance(0.25) ? Math.floor(rand() * p.inbox.length) : 0;
+    const [message] = p.inbox.splice(at, 1);
+    as(p, message);
+  }
+
+  // --- a phone's app --------------------------------------------------------
+
+  async function open(p: Phone): Promise<void> {
+    const { app } = p;
+    app.disk = p.disk;
+    for (const sql of app.setup) {
+      try {
+        p.disk.exec(sql);
+      } catch {
+        // The column is there from the last time.
+      }
+    }
+    active = p;
+    opening = app;
+    app.clock._resetForTest();
+    app.lists.setState(app.lists.getInitialState(), true);
+    app.kits.setState(app.kits.getInitialState(), true);
+    await Promise.all([app.lists.getState().hydrate(), app.kits.getState().hydrate()]);
+    await app.adds?.loadKitAdds();
+    p.subs.clear();
+    p.inbox = [];
+    app.engine.__setTransportFactory((channel, onMessage, onReconnect, onStatus, _result, keySeed) => {
+      const sub: Subscription = {
+        phone: p, channel, author: Buffer.from(keySeed!).toString('hex'), onMessage, onReconnect, onStatus,
+      };
+      return {
+        start: () => {
+          p.subs.set(channel, sub);
+          if (p.online) timers.push({ id: nextTimer++, at: now + 20, phone: null, fn: () => p.subs.get(channel) === sub && p.online && connect(sub) });
+        },
+        publish: (ct) => send(sub, ct, null),
+        publishStored: (ct, slot) => send(sub, ct, slot),
+        close: () => {
+          if (p.subs.get(channel) === sub) p.subs.delete(channel);
+        },
+      };
+    });
+    app.engine.startSyncEngine();
+    await settled();
+    active = null;
+    oldPile(p);
+  }
+
+  async function close(p: Phone): Promise<void> {
+    active = p;
+    p.app.engine.flushSyncEngine();
+    await Promise.all([p.app.lists.getState().flushPending(), p.app.kits.getState().flushPending()]);
+    p.app.engine.stopSyncEngine();
+    await settled();
+    active = null;
+    timers = timers.filter((t) => t.phone !== p);
+  }
+
+  const placesOf = (p: Phone): Map<string, Set<string>> => {
+    const found = new Map<string, Set<string>>();
+    for (const k of live(p.app.kits.getState().kits)) {
+      const mark = markOf(k);
+      if (!mark) continue;
+      const where = p.app.old ? secretsOf(p) : [secretOf(p, k) ?? ''];
+      if (!found.has(mark)) found.set(mark, new Set());
+      (where.length > 0 ? where : ['']).forEach((s) => found.get(mark)!.add(s));
+    }
+    return found;
+  };
+
+  async function update(p: Phone): Promise<void> {
+    await close(p);
+    const before = placesOf(p);
+    p.app = appFor(p.slot, false);
+    await open(p);
+    out.updates++;
+    const after = placesOf(p);
+    for (const [mark, where] of before) {
+      for (const secret of where) {
+        out.kitsChecked++;
+        if (!after.get(mark)?.has(secret)) out.lost.push(`${p.name} lost ${mark} on update day`);
+      }
+    }
+    for (const [mark, where] of after) {
+      for (const secret of where) {
+        if (!before.get(mark)?.has(secret)) out.crossed.push(`${p.name} put ${mark} somewhere new on update day`);
+      }
+    }
+  }
+
+  // --- what people do -------------------------------------------------------
+
+  const NAMES = ['Milk', 'Eggs', 'Flour', 'Salsa', 'Rice'];
+  const NOTES = ['500 g', 'the big one', 'for Ana', ''];
+
+  function newKit(p: Phone): void {
+    const { kits } = p.app;
+    const key = kits.getState().createKit(`Kit ${marks}`);
+    const mark = `#${marks++}`;
+    kits.getState().addKitItem(key, mark, 'en', 'Other');
+    kits.getState().addKitItem(key, pick(NAMES)!, 'en', 'Pantry');
+    if (p.app.old) oldPile(p);
+    else {
+      const secret = secretOf(p, kits.getState().getKit(key)!);
+      if (secret) allow(mark, secret);
+    }
+  }
+
+  function taken(p: Phone, kit: Kit, where: string[]): void {
+    const mark = markOf(kit) ?? '';
+    const here = placesOf(p).get(mark);
+    for (const secret of secrets) {
+      spared.delete(`${mark} ${secret}`);
+      if (!p.app.old && here?.has(secret) && !where.includes(secret)) spared.add(`${mark} ${secret}`);
+    }
+    for (const secret of where) {
+      removed.add(`${mark} ${secret}`);
+      deletions.push([secret, kit.id, mark, p]);
+    }
+  }
+
+  function touchKit(p: Phone): void {
+    const K = p.app.kits.getState();
+    const kit = pick(live(K.kits));
+    if (!kit) return newKit(p);
+    const key = keyOf(p, kit);
+    const mark = markOf(kit);
+    const item = pick(live(kit.items).filter((it) => !it.name.startsWith('#')));
+    const here = p.app.old ? secretsOf(p) : [secretOf(p, kit)].filter((s) => s !== undefined);
+    const what = rand();
+    if (mark) changedBy.set(mark, (changedBy.get(mark) ?? new Set()).add(p));
+    if (what < 0.2) K.addKitItem(key, pick(NAMES)!, 'en', 'Pantry');
+    else if (what < 0.32 && item) K.setKitItemQuantity(key, item.id, 1 + Math.floor(rand() * 9));
+    else if (what < 0.42) K.renameKit(key, `Kit ${Math.floor(rand() * 50)}`);
+    else if (what < 0.5 && item) K.deleteKitItem(key, item.id);
+    else if (what < 0.58) {
+      const copy = K.duplicateKit(key);
+      // A copy is a kit of its own, so it gets a mark of its own.
+      if (copy) {
+        const its = `#${marks++}`;
+        const old = p.app.kits.getState().getKit(copy)!.items.find((it) => it.name.startsWith('#'))!;
+        p.app.kits.getState().setKitItemName(copy, old.id, its);
+        if (p.app.old) oldPile(p);
+        else {
+          const secret = secretOf(p, p.app.kits.getState().getKit(copy)!);
+          if (secret) allow(its, secret);
+        }
+      }
+    } else if (what < 0.68) {
+      taken(p, kit, here.length > 0 ? here : [`${p.name} alone`]);
+      K.deleteKit(key);
+    } else if (!p.app.old && what < 0.8) {
+      const lists = listsOf(p).filter((l) => l.shareIdentity);
+      const to = pick([...lists.map((l) => l.id), '']) ?? '';
+      const secret = lists.find((l) => l.id === to)?.shareIdentity?.secret;
+      // Putting a kit where it is already changes nothing.
+      if (mark && secret && secret !== here[0]) {
+        allow(mark, secret);
+        removed.delete(`${mark} ${secret}`);
+      }
+      if (secret !== here[0]) taken(p, kit, here.length > 0 ? here : [`${p.name} alone`]);
+      const moved = K.moveKit(key, to);
+      if (moved === null || !p.app.kits.getState().getKit(moved)) out.lost.push(`${p.name} moved ${mark} and it was gone`);
+      if (!secret && mark) removed.delete(`${mark} ${p.name} alone`);
+    } else if (!p.app.old && item) K.setKitItemNote(key, item.id, pick(NOTES)!);
+  }
+
+  function touchList(p: Phone): void {
+    const L = p.app.lists.getState();
+    const list = pick(L.lists);
+    if (!list) return;
+    const item = pick(live(list.items));
+    const what = rand();
+    if (what < 0.3 || !item) L.addItem(list.id, pick(NAMES)!, 'en', 'Pantry');
+    else if (what < 0.45) L.setChecked(list.id, item.id, !item.checked);
+    else if (what < 0.57) L.setQuantity(list.id, item.id, 1 + Math.floor(rand() * 9));
+    else if (what < 0.75) L.setNote(list.id, item.id, pick(NOTES)!);
+    else if (what < 0.8) {
+      L.deleteItem(list.id, item.id);
+      if (chance(0.4)) p.app.lists.getState().restoreItems(list.id, [item]);
+    } else if (what < 0.84) L.clearChecked(list.id);
+    else {
+      const kit = pick(live(p.app.kits.getState().kits));
+      if (!kit) return;
+      if (p.app.adds) {
+        const done = p.app.adds.addKitToList(list.id, keyOf(p, kit));
+        if (chance(0.3)) done.undo();
+      } else L.addKitItems(list.id, live(kit.items).slice(0, 3));
+    }
+  }
+
+  function share(p: Phone): void {
+    const L = p.app.lists.getState();
+    const known = secretsOf(p);
+    const other = pick(secrets.filter((s) => !known.includes(s)));
+    if (other && chance(0.7)) L.joinShared(other);
+    else if (secrets.length < 3) {
+      const secret = L.shareList(L.createList(`List ${secrets.length}`))!;
+      secrets.push(secret);
+      channelName.set(crypto.channelId(secret), secret);
+    }
+    oldPile(p);
+  }
+
+  function leave(p: Phone): void {
+    const list = pick(listsOf(p).filter((l) => l.shareIdentity));
+    if (!list) return;
+    const { secret } = list.shareIdentity!;
+    const before = placesOf(p);
+    p.app.lists.getState().deleteList(list.id);
+    const after = placesOf(p);
+    // What it deleted there may not have been sent yet, and won't be now.
+    deletions = deletions.filter(([s, , , by]) => s !== secret || by !== p);
+    before.forEach((where, mark) => {
+      out.kitsChecked++;
+      if (!after.has(mark)) out.lost.push(`${p.name} lost ${mark} by leaving a list`);
+      // Nobody else can have a kit that never went out.
+      if (where.has(secret) && !sent.has(`${mark} ${secret}`)) allowed.get(mark)?.delete(secret);
+    });
+  }
+
+  async function act(p: Phone): Promise<void> {
+    const what = rand();
+    if (what < 0.3) as(p, () => touchKit(p));
+    else if (what < 0.62) as(p, () => touchList(p));
+    else if (what < 0.7) as(p, () => share(p));
+    else if (what < 0.72) as(p, () => leave(p));
+    else if (what < 0.84) {
+      p.online = !p.online;
+      if (p.online) for (const sub of [...p.subs.values()]) connect(sub);
+      else {
+        p.inbox = [];
+        as(p, () => p.subs.forEach((s) => s.onStatus(0)));
+      }
+    } else if (what < 0.88) {
+      await close(p);
+      await open(p);
+    } else if (p.app.old && mix === 'updating') await update(p);
+  }
+
+  // --- the run --------------------------------------------------------------
+
+  for (let i = 0; i < count; i++) {
+    // Without an old phone at the end `mixed` would be `new`.
+    const old = mix !== 'mixed' || i === 0 || (i > 1 && chance(0.5));
+    const p: Phone = {
+      name: `phone ${i}`, slot: i, app: appFor(i, old), disk: makeFakeSqlite({ immediate: true }),
+      skew: Math.floor((rand() - 0.5) * 120_000), online: true, subs: new Map(), inbox: [], piled: new Set(),
+    };
+    phones.push(p);
+    await open(p);
+    for (let k = 0; k < 2; k++) if (chance(0.7)) as(p, () => newKit(p));
+    if (chance(0.7)) as(p, () => share(p));
+    if (chance(0.4)) as(p, () => share(p));
+  }
+  if (mix === 'new') {
+    // They have shared for a while, then everybody updates.
+    for (let i = 0; i < 20; i++) {
+      pass(rand() * 900);
+      read(pick(phones)!);
+    }
+    for (const p of phones) await update(p);
+    const waiting = () => timers.length > 0 || phones.some((p) => p.inbox.length > 0);
+    for (let i = 0; i < 50 && waiting(); i++) {
+      pass(800);
+      for (const p of phones) while (p.inbox.length > 0) read(p);
+    }
+    // From here on nobody passes kits on: start counting from what there is.
+    linked = [];
+    allowed.clear();
+    removed.clear();
+    changedBy.clear();
+    deletions = [];
+    phones.forEach((p) => placesOf(p).forEach((where, mark) => where.forEach((s) => s && allow(mark, s))));
+  }
+
+  for (let step = 0; step < steps; step++) {
+    pass(rand() * 1500);
+    for (const p of phones) while (p.inbox.length > 0 && chance(0.6)) read(p);
+    await act(pick(phones)!);
+  }
+
+  // Everyone comes online and stops touching their phone.
+  for (const p of phones) {
+    if (!p.online) {
+      p.online = true;
+      for (const sub of [...p.subs.values()]) connect(sub);
+    }
+  }
+  const limit = out.messages + 4000;
+  const quiet = () => timers.length === 0 && phones.every((p) => p.inbox.length === 0);
+  while (!quiet() && out.messages < limit) {
+    pass(800);
+    for (const p of phones) while (p.inbox.length > 0) read(p);
+  }
+  out.restless = !quiet();
+  await settled();
+
+  // --- what is left ---------------------------------------------------------
+
+  for (const secret of secrets) {
+    const on = phones.filter((p) => secretsOf(p).includes(secret));
+    const n = secrets.indexOf(secret);
+    if (on.length > 1) out.compared++;
+    const listTexts = on.map((p) => listText(listsOf(p).find((l) => l.shareIdentity?.secret === secret)!));
+    if (new Set(listTexts).size > 1) out.disagree.push(`list ${n}: ${listTexts.join(' / ')}`);
+    const kitTexts = on.map((p) =>
+      live(p.app.kits.getState().kits)
+        .filter((k) => p.app.old || secretOf(p, k) === secret)
+        .map(kitText)
+        .sort()
+        .join('\n')
+    );
+    if (new Set(kitTexts).size > 1) out.disagree.push(`kits of list ${n}: ${kitTexts.join('\n/\n')}`);
+
+    // Every kit that was put here, and that nobody took away here, is here.
+    for (const [mark, lists] of allowed) {
+      if (!lists.has(secret) || removed.has(`${mark} ${secret}`)) continue;
+      for (const p of on) {
+        // A list nobody was left on when the kit went there can't tell anyone.
+        out.kitsChecked++;
+        if (placesOf(p).get(mark)?.has(secret)) continue;
+        const along = [...together(secret)].some((s) => removed.has(`${mark} ${s}`));
+        if (along && !spared.has(`${mark} ${secret}`)) out.goneAlong++;
+        else out.lost.push(`${mark} is not on list ${n} on ${p.name}`);
+      }
+    }
+    for (const [there, id, mark, by] of deletions) {
+      if (mix !== 'new' || there !== secret || [...(changedBy.get(mark) ?? [])].some((p) => p !== by)) continue;
+      out.deletionsChecked++;
+      for (const p of on) {
+        const back = live(p.app.kits.getState().kits).some((k) => k.id === id && secretOf(p, k) === secret);
+        if (back) out.cameBack.push(`${mark} is on list ${n} again on ${p.name}`);
+      }
+    }
+  }
+  for (const p of phones) await close(p);
+  timers = [];
+  return out;
+}

@@ -22,7 +22,8 @@ export interface FakeSqlite {
   failOn: RegExp | null;
 }
 
-export function makeFakeSqlite(): FakeSqlite {
+/** `immediate`: answer without waiting for a timer, for tests with their own clock. */
+export function makeFakeSqlite({ immediate = false } = {}): FakeSqlite {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { DatabaseSync } = require('node:sqlite');
   const raw = new DatabaseSync(':memory:');
@@ -38,7 +39,7 @@ export function makeFakeSqlite(): FakeSqlite {
     },
   };
   async function turn<T>(sql: string, work: () => T): Promise<T> {
-    await new Promise((r) => setTimeout(r, 0));
+    if (!immediate) await new Promise((r) => setTimeout(r, 0));
     if (fake.failOn?.test(sql)) throw new Error('disk I/O error');
     return work();
   }
