@@ -342,3 +342,17 @@ describe('doing something with a kit that went on under a new id in the meantime
     expect(names('B')).toEqual([]);
   });
 });
+
+test('Undo for an item leaves alone what somebody else did with it since', () => {
+  const theirs = kit('k', 'A');
+  useKitsStore.setState({ kits: [theirs], hydrated: true });
+  const item = K().getKit('A/k')!.items[0];
+  K().deleteKitItem('A/k', item.id);
+  // Someone who hadn't heard of that wrote a note a little later: it is back.
+  const later = K().getKit('A/k')!.items[0].deletedAt! + 5000;
+  const noted = { ...item, quantity: 4, note: 'the hot one', noteAt: later, updatedAt: later };
+  K().mergeRemoteKits('A', [sent({ ...theirs, items: [noted], updatedAt: later })]);
+  K().restoreKitItems('A/k', [item]);
+  expect(K().getKit('A/k')!.items).toMatchObject([{ name: 'Salsa', quantity: 4, note: 'the hot one' }]);
+  expect(K().getKit('A/k')!.items[0].deletedAt).toBeUndefined();
+});

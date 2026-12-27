@@ -544,15 +544,17 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
 
     restoreKitItems: (key, items) => {
       if (items.length === 0) return;
-      const byId = new Map(items.map((it) => [it.id, it]));
+      const ids = new Set(items.map((it) => it.id));
+      // One that is there again already has been changed by somebody else since,
+      // and that stays.
       mutate(key, (k) => ({
         ...k,
         items: k.items.map((it) =>
-          byId.has(it.id)
+          ids.has(it.id) && it.deletedAt != null
             ? {
-                ...byId.get(it.id)!,
+                ...(it.note ? datedNote(it) : it),
                 deletedAt: undefined,
-                updatedAt: editDate(Math.max(it.updatedAt, it.deletedAt ?? 0)),
+                updatedAt: editDate(Math.max(it.updatedAt, it.deletedAt)),
               }
             : it
         ),
