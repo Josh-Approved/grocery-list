@@ -24,6 +24,9 @@ import { clampQty } from './list';
 
 export const DEFAULT_KIT_NAME = 'New kit';
 
+/** Most items a kit takes. One that has more already keeps them. */
+export const MAX_KIT_ITEMS = 100;
+
 /** Clamp an ingredient quantity to the same 1..MAX_QTY range as list items. */
 export const clampKitItem = clampQty;
 
@@ -36,6 +39,11 @@ export interface KitItem {
   name: string;
   /** Integer, 1..MAX_QTY. Remembered, and carried onto the list. */
   quantity: number;
+  /** "500 g". Goes on the list with the item. */
+  note?: string;
+  /** When the note was written, and which words that date is for: note.ts. */
+  noteAt?: number;
+  noteOf?: string;
   category: Category;
   updatedAt: number;
   /** Soft-delete tombstone (ms). Set instead of removing so a delete survives
@@ -122,6 +130,11 @@ export function visibleKitItems(kit: Kit): KitItem[] {
 /** Count of live items in a kit. */
 export function kitItemCount(kit: Kit): number {
   return visibleKitItems(kit).length;
+}
+
+/** Whether the kit takes no more items. */
+export function isKitFull(kit: Kit): boolean {
+  return kitItemCount(kit) >= MAX_KIT_ITEMS;
 }
 
 /** Case-insensitive lookup of an active (non-deleted) item by name — used to

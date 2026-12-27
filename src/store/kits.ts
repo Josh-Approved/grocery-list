@@ -18,6 +18,7 @@ import {
   type KitItem,
   clampKitItem,
   findActiveKitItemByName,
+  isKitFull,
   kitKey,
   latestKitStamp,
   makeKit,
@@ -26,6 +27,7 @@ import {
   visibleKits,
 } from '../data/kit';
 import { normalizeItemName } from '../data/list';
+import { MAX_NOTE, datedNote, withNote } from '../data/note';
 import type { Category } from '../data/categories';
 import { makeId } from '../lib/id';
 import { importedName } from '../lib/importName';
@@ -71,6 +73,10 @@ interface KitsState {
   /** Soft-delete (tombstone) a kit so the delete converges across devices.
    *  Everyone on its list loses it; copies on other lists stay. */
   deleteKit: (key: string) => void;
+  /** Bring a deleted kit back where it was, for everyone there. The Undo for a
+   *  deletion, whoever did it. False when it can't: it is not here, or it only
+   *  went on under a new id (followKit finds that one). */
+  restoreKit: (key: string) => boolean;
   /** Move a kit to a shared list (by its local id) or to JUST_YOU: a new kit
    *  there, and the old one is taken off. Returns the key of the kit there. */
   moveKit: (key: string, place: string) => string | null;
@@ -82,16 +88,19 @@ interface KitsState {
   importKits: (incoming: Kit[]) => { added: number; alreadyHere: number };
 
   /** Add an ingredient to a kit. If an active item with the same name exists,
-   *  bump its quantity instead of stacking a duplicate row (mirrors lists). */
+   *  bump its quantity instead of stacking a duplicate row (mirrors lists).
+   *  False when the kit is full and took nothing (MAX_KIT_ITEMS). */
   addKitItem: (
     key: string,
     name: string,
     locale?: string,
     category?: Category,
     quantity?: number
-  ) => void;
+  ) => boolean;
   setKitItemQuantity: (key: string, itemId: string, qty: number) => void;
   setKitItemName: (key: string, itemId: string, name: string) => void;
+  /** The note that goes on the list with the item, '' for none. */
+  setKitItemNote: (key: string, itemId: string, note: string) => void;
   recategorizeKitItem: (
     key: string,
     itemId: string,
@@ -218,7 +227,8 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
     set((s) => ({
       kits: s.kits.map((k) => {
         if (kitKey(k) !== key) return k;
-        updated = { ...fn(k), updatedAt: editDate(k.updatedAt) };
+        const next = fn(k);
+        updated = { ...next, updatedAt: editDate(next.updatedAt) };
         return updated;
       }),
     }));
@@ -234,7 +244,7 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
     mutate(key, (k) => ({
       ...k,
       items: k.items.map((it) =>
-        it.id === itemId ? { ...fn(it), updatedAt: editDate(it.updatedAt) } : it
+        it.id === itemId ? { ...fn(it.note ? datedNote(it) : it), updatedAt: editDate(it.updatedAt) } : it
       ),
     }));
   }
@@ -333,6 +343,18 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
       persistTogether(changed);
     },
 
+    restoreKit: (key) => {
+      const kit = get().getKit(key);
+      if (!kit || kit.deletedAt == null || kit.nowId !== undefined) return false;
+      // Later than the deletion, or that would win again at the next merge.
+      mutate(key, (k) => ({
+        ...k,
+        deletedAt: undefined,
+        updatedAt: Math.max(k.updatedAt, k.deletedAt ?? 0),
+      }));
+      return true;
+    },
+
     moveKit: (key, target) => {
       settle(key);
       const kit = get().getKit(key);
@@ -396,21 +418,22 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
 
     addKitItem: (key, name, locale = 'en', category, quantity) => {
       const trimmed = name.trim();
-      if (!trimmed) return;
       const kit = get().getKit(key);
-      if (!kit) return;
+      if (!trimmed || !kit) return true;
       const existing = findActiveKitItemByName(kit, trimmed);
       if (existing) {
         mutateItem(key, existing.id, (it) => ({
           ...it,
           quantity: clampKitItem(it.quantity + 1),
         }));
-        return;
+        return true;
       }
+      if (isKitFull(kit)) return false;
       mutate(key, (k) => ({
         ...k,
         items: [...k.items, makeKitItem(trimmed, locale, category, quantity)],
       }));
+      return true;
     },
 
     setKitItemQuantity: (key, itemId, qty) => {
@@ -424,6 +447,13 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
       const trimmed = name.trim();
       if (!trimmed) return;
       mutateItem(key, itemId, (it) => ({ ...it, name: trimmed }));
+    },
+
+    setKitItemNote: (key, itemId, note) => {
+      const words = note.trim().slice(0, MAX_NOTE);
+      const now = get().getKit(key)?.items.find((it) => it.id === itemId);
+      if (!now || words === (now.note ?? '')) return;
+      mutateItem(key, itemId, (it) => withNote(it, words, editDate(it.updatedAt)));
     },
 
     recategorizeKitItem: (key, itemId, category) => {

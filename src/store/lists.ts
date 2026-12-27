@@ -21,9 +21,12 @@ import {
   listDateAfter,
   makeItem,
   makeList,
+  normalizeItemName,
   pruneTombstones,
   visibleItems,
 } from '../data/list';
+import type { KitItem } from '../data/kit';
+import { addLine, datedNote, kitLine, withNote, withoutKitLines } from '../data/note';
 import { isBuiltinCategory, type Category } from '../data/categories';
 import { makeId } from '../lib/id';
 import { canSyncWith, isValidShareSecret, makeShareIdentity } from '../sync/share';
@@ -88,6 +91,25 @@ function repairIds(lists: GroceryList[]): {
   return { lists: out, changed };
 }
 
+/** An item as a kit gives it to a list. */
+export type FromKit = Pick<KitItem, 'name' | 'quantity' | 'category' | 'note'>;
+
+export interface KitSource {
+  /** The kit's name, for the notes it brings. */
+  name: string;
+  /** Every kit name whose old notes to drop from an item that was crossed off. */
+  allNames: string[];
+}
+
+export interface KitItemsAdded {
+  added: GroceryItem[];
+  /** Crossed-off items that came back, as they were before. */
+  revived: GroceryItem[];
+  /** Items that were already wanted, before and after. One the kit changed
+   *  nothing about (99 is the most) isn't among them. */
+  raised: { before: GroceryItem; after: GroceryItem }[];
+}
+
 interface ListsState {
   lists: GroceryList[];
   hydrated: boolean;
@@ -116,16 +138,15 @@ interface ListsState {
     locale?: string,
     category?: Category
   ) => void;
-  /** Add a kit's items to a list in one shot. Skips any name already WANTED
-   *  on the list; a crossed-off match is revived (unchecked, qty 1 — the kit
-   *  says you need it again). Items arrive with their remembered quantity +
-   *  pre-assigned aisle, so they land sorted instantly. Returns the new items
-   *  (`added`) and pre-change snapshots of revived ones (`revived`) so the
-   *  caller's Undo can remove the former and restore the latter. */
-  addKitItems: (
-    listId: string,
-    items: { name: string; quantity: number; category: Category }[]
-  ) => { added: GroceryItem[]; revived: GroceryItem[] };
+  /** Add a kit's items to a list in one shot. A name that is already wanted
+   *  there gets the numbers added up and the notes joined; one that is crossed
+   *  off comes back with the kit's own number. `undoKitItems` takes the result.
+   *  The screens go through addKitToList in kitAdds.ts, which calls this. */
+  addKitItems: (listId: string, items: FromKit[], from?: KitSource) => KitItemsAdded;
+  /** Take back what addKitItems did: new rows go, crossed-off ones are crossed
+   *  off again, and numbers and notes go back to what they were, except where
+   *  somebody has changed them since. */
+  undoKitItems: (listId: string, done: KitItemsAdded) => void;
   /** Soft-delete a batch of items in a single mutate — the Undo for a kit add. */
   removeItems: (listId: string, itemIds: string[]) => void;
   setChecked: (listId: string, itemId: string, checked: boolean) => void;
@@ -238,7 +259,7 @@ export const useListsStore = create<ListsState>()((set, get, api) => {
       items: l.items.map((it) =>
         it.id === itemId
           ? stampContent
-            ? { ...fn(it), updatedAt: clockNow() }
+            ? { ...fn(datedNote(it)), updatedAt: clockNow() }
             : fn(it)
           : it
       ),
@@ -400,66 +421,90 @@ export const useListsStore = create<ListsState>()((set, get, api) => {
       }));
     },
 
-    addKitItems: (listId, kitItems) => {
+    addKitItems: (listId, kitItems, from = { name: '', allNames: [] }) => {
+      const done: KitItemsAdded = { added: [], revived: [], raised: [] };
       const list = get().lists.find((l) => l.id === listId);
-      if (!list) return { added: [], revived: [] };
-      // Skip anything already wanted on the list (by name), and de-dupe within
-      // the kit itself, so one tap can't double up a row. A CHECKED match is
-      // revived instead of skipped — the kit says you need it again. Revived
-      // items are not in the returned array (the caller's Undo tombstones
-      // those ids, which must never delete a pre-existing item).
-      const wanted = new Set<string>();
-      const checkedByName = new Map<string, GroceryItem>();
-      for (const it of visibleItems(list)) {
-        const lower = it.name.toLowerCase();
-        if (it.checked) checkedByName.set(lower, it);
-        else wanted.add(lower);
-      }
-      const added: GroceryItem[] = [];
-      const reviveIds = new Set<string>();
+      if (!list) return done;
+      // A kit can hold the same name twice (two phones added it at once).
+      const wanted = new Map<string, { name: string; category: Category; quantity: number; lines: (string | undefined)[] }>();
       for (const ki of kitItems) {
         const name = ki.name.trim();
         if (!name) continue;
-        const lower = name.toLowerCase();
-        if (wanted.has(lower)) continue;
-        wanted.add(lower);
-        const crossed = checkedByName.get(lower);
-        if (crossed) {
-          reviveIds.add(crossed.id);
+        const line = kitLine(ki.note, from.name);
+        const same = wanted.get(normalizeItemName(name));
+        if (same) {
+          same.quantity += clampQty(ki.quantity);
+          same.lines.push(line);
+        } else {
+          wanted.set(normalizeItemName(name), {
+            name,
+            category: ki.category,
+            quantity: clampQty(ki.quantity),
+            lines: [line],
+          });
+        }
+      }
+      const at = clockNow();
+      const changed = new Map<string, GroceryItem>();
+      for (const [key, { name, category, quantity, lines }] of wanted) {
+        const same = visibleItems(list).filter((it) => normalizeItemName(it.name) === key);
+        const here = same.find((it) => !it.checked) ?? same[0];
+        const joined = (note: string | undefined) => lines.reduce(addLine, note);
+        if (!here) {
+          const item = { ...makeItem(name, 'en', category), quantity: clampQty(quantity) };
+          const note = joined(undefined);
+          done.added.push(note ? withNote(item, note, item.updatedAt) : item);
           continue;
         }
-        const item = makeItem(name, 'en', ki.category);
-        item.quantity = clampQty(ki.quantity);
-        added.push(item);
+        const note = joined(here.checked ? withoutKitLines(here.note, from.allNames) : here.note);
+        const number = clampQty(here.checked ? quantity : here.quantity + quantity);
+        const noted = note === here.note ? datedNote(here) : withNote(here, note, at);
+        if (here.checked) {
+          done.revived.push({ ...here });
+          changed.set(here.id, {
+            ...noted,
+            quantity: number,
+            checked: false,
+            checkedAt: undefined,
+            checkedUpdatedAt: at,
+            updatedAt: at,
+          });
+        } else if (number !== here.quantity || note !== here.note) {
+          const after = { ...noted, quantity: number, updatedAt: at };
+          done.raised.push({ before: { ...here }, after });
+          changed.set(here.id, after);
+        }
       }
-      if (added.length === 0 && reviveIds.size === 0)
-        return { added: [], revived: [] };
-      const revived = visibleItems(list)
-        .filter((it) => reviveIds.has(it.id))
-        .map((it) => ({ ...it })); // pre-change snapshots for the caller's Undo
+      if (done.added.length > 0 || changed.size > 0) {
+        mutate(listId, (l) => ({
+          ...l,
+          items: [...l.items.map((it) => changed.get(it.id) ?? it), ...done.added],
+        }));
+      }
+      return done;
+    },
+
+    undoKitItems: (listId, { added, revived, raised }) => {
+      get().removeItems(listId, added.map((it) => it.id));
+      get().restoreItems(listId, revived);
+      if (raised.length === 0) return;
+      const byId = new Map(raised.map((r) => [r.after.id, r]));
       const at = clockNow();
       mutate(listId, (l) => ({
         ...l,
-        items: [
-          ...l.items.map((it) =>
-            reviveIds.has(it.id)
-              ? {
-                  ...it,
-                  quantity: 1,
-                  checked: false,
-                  checkedAt: undefined,
-                  checkedUpdatedAt: at,
-                  // The quantity reset is a CONTENT change — without this
-                  // stamp the revive ties with the partner's stale copy and
-                  // can lose the merge (reverting to the old quantity).
-                  updatedAt: at,
-                }
-              : it
-          ),
-          ...added,
-        ],
+        items: l.items.map((it) => {
+          const r = byId.get(it.id);
+          if (!r || it.deletedAt != null) return it;
+          const number = it.quantity === r.after.quantity;
+          const note = it.note === r.after.note && r.before.note !== r.after.note;
+          if (!number && !note) return it;
+          return {
+            ...(note ? withNote(it, r.before.note, at) : datedNote(it)),
+            quantity: number ? r.before.quantity : it.quantity,
+            updatedAt: at,
+          };
+        }),
       }));
-      return { added, revived };
     },
 
     removeItems: (listId, itemIds) => {
@@ -502,10 +547,7 @@ export const useListsStore = create<ListsState>()((set, get, api) => {
 
     setNote: (listId, itemId, note) => {
       const n = note.trim();
-      mutateItem(listId, itemId, (it) => ({
-        ...it,
-        note: n.length ? n : undefined,
-      }));
+      mutateItem(listId, itemId, (it) => withNote(it, n, clockNow()));
     },
 
     setName: (listId, itemId, name) => {
@@ -550,7 +592,7 @@ export const useListsStore = create<ListsState>()((set, get, api) => {
         categoryOrder: l.categoryOrder.filter((cat) => cat !== category),
         items: l.items.map((it) =>
           it.category === category
-            ? { ...it, category: 'Other', updatedAt: at }
+            ? { ...datedNote(it), category: 'Other', updatedAt: at }
             : it
         ),
       }));
@@ -577,7 +619,7 @@ export const useListsStore = create<ListsState>()((set, get, api) => {
           ? l.categoryOrder.filter((cat) => cat !== from)
           : l.categoryOrder.map((cat) => (cat === from ? trimmed : cat)),
         items: l.items.map((it) =>
-          it.category === from ? { ...it, category: target, updatedAt: at } : it
+          it.category === from ? { ...datedNote(it), category: target, updatedAt: at } : it
         ),
       }));
       return target;
@@ -633,18 +675,17 @@ export const useListsStore = create<ListsState>()((set, get, api) => {
       const at = clockNow();
       // An undo deliberately reinstates the snapshot's checked state too, so
       // both clocks stamp — the restore must win the merge on every device.
+      const restored = (it: GroceryItem, then: GroceryItem): GroceryItem => ({
+        ...((it.note ?? '') === (then.note ?? '')
+          ? datedNote(then)
+          : withNote(then, then.note, at)),
+        deletedAt: undefined,
+        updatedAt: at,
+        checkedUpdatedAt: at,
+      });
       mutate(listId, (l) => ({
         ...l,
-        items: l.items.map((it) =>
-          byId.has(it.id)
-            ? {
-                ...byId.get(it.id)!,
-                deletedAt: undefined,
-                updatedAt: at,
-                checkedUpdatedAt: at,
-              }
-            : it
-        ),
+        items: l.items.map((it) => (byId.has(it.id) ? restored(it, byId.get(it.id)!) : it)),
       }));
     },
 
@@ -711,6 +752,8 @@ export const useListsStore = create<ListsState>()((set, get, api) => {
       // A converged echo (peer answering hello, reconnect force-publish) must
       // not cost a store update + full-list SQLite write + re-render.
       if (JSON.stringify(merged) === JSON.stringify(local)) return;
+      // Merging a note can date an item later than either copy (data/note.ts).
+      observeClock(latestStamp(merged));
       set((s) => ({
         lists: s.lists.map((l) => (l.id === local.id ? merged : l)),
       }));

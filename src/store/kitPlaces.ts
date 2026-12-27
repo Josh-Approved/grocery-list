@@ -33,13 +33,14 @@ export function placeOf(kit: Pick<Kit, 'place'>, lists: GroceryList[]): string {
 }
 
 /** Equal for two kits a person would call the same: the same name, leaving out
- *  any "(imported)", and the same items, in any order. */
+ *  any "(imported)", and the same items and notes, in any order. */
 export function sameKitKey(kit: Kit): string {
   const items = visibleKitItems(kit).map((it) =>
     JSON.stringify([
       normalizeItemName(it.name),
       clampKitItem(it.quantity),
       it.category.trim(),
+      it.note ?? '',
     ])
   );
   return JSON.stringify([
@@ -77,6 +78,30 @@ export function kitsForList(kits: Kit[], lists: GroceryList[], listId: string): 
     return true;
   });
   return { here, others };
+}
+
+/** Every kit by where it lives: just this person's first, then each shared list
+ *  that has any, in the order of `lists`. A kit left over from a list that was
+ *  deleted counts as just this person's, unless the same kit is still somewhere:
+ *  settleKits removes that one soon. The caller sorts within a group. */
+export function kitsByPlace(kits: Kit[], lists: GroceryList[]): { place: string; list?: GroceryList; kits: Kit[] }[] {
+  const live = visibleKits(kits);
+  const leftOver = (k: Kit) => !!k.place && placeOf(k, lists) === JUST_YOU;
+  const shown = live.filter((k) => !leftOver(k));
+  const seen = new Set(shown.map(sameKitKey));
+  for (const k of live.filter(leftOver)) {
+    if (seen.has(sameKitKey(k))) continue;
+    seen.add(sameKitKey(k));
+    shown.push(k);
+  }
+  return [
+    { place: JUST_YOU, kits: shown.filter((k) => placeOf(k, lists) === JUST_YOU) },
+    ...sharedListsOf(lists).map((list) => ({
+      place: list.id,
+      list,
+      kits: shown.filter((k) => k.place === list.id),
+    })),
+  ].filter((group) => group.kits.length > 0);
 }
 
 /**

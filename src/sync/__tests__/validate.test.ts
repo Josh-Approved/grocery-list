@@ -351,3 +351,25 @@ test.each([
     expect(repaired?.updatedAt).toBe(0);
   }
 });
+
+describe('the date of a note', () => {
+  test.each([
+    ['an item', usableItem, item],
+    ['a kit item', usableKitItem, () => kit().items[0]],
+  ])('%s: a good one stays, a bad one is dropped and the words stay', (_what, usable, make) => {
+    const good = { ...make(), note: 'the red one', noteAt: AT, noteOf: 'mark' };
+    expect(usable(good)).toBe(good);
+    for (const bad of [{ noteAt: 'x' }, { noteAt: -1 }, { noteOf: 7 }]) {
+      const fixed = usable({ ...good, ...bad })!;
+      expect(fixed).toMatchObject({ note: 'the red one', updatedAt: AT });
+      expect(fixed.noteAt).toBeUndefined();
+      expect(fixed.noteOf).toBeUndefined();
+    }
+  });
+
+  test('a kit item whose note is not text loses it, and counts as oldest', () => {
+    const fixed = usableKitItem({ ...kit().items[0], note: { a: 1 } })!;
+    expect(fixed.note).toBeUndefined();
+    expect(fixed.updatedAt).toBe(0);
+  });
+});

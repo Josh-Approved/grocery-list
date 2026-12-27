@@ -19,6 +19,8 @@
  * content winner, so both edits survive. Legacy records (no
  * `checkedUpdatedAt`) fall back to `updatedAt`.
  *
+ * So does the note, by `noteAt` (data/note.ts).
+ *
  * DUPLICATE NAMES COLLAPSE DETERMINISTICALLY. Two devices adding "Milk" while
  * apart mint two different ids, and an id-keyed union would show two Milk
  * rows forever. After the record merge, visible items sharing a normalized
@@ -35,6 +37,7 @@
  */
 
 import { normalizeItemName, type GroceryItem, type GroceryList } from '../data/list';
+import { mergeNote } from '../data/note';
 import { mergeExtra } from './mergeExtra';
 import { mergeRecordSet } from './mergeRecordSet';
 
@@ -71,7 +74,8 @@ function checkedClock(it: GroceryItem): number {
  *  lift a late check-off made on a collapsed copy onto the surviving row —
  *  instead of the check evaporating with the dead record. The winner's own
  *  liveness is preserved. */
-function combineItems(win: GroceryItem, lose: GroceryItem): GroceryItem {
+function combineItems(winner: GroceryItem, lose: GroceryItem): GroceryItem {
+  const win = mergeNote(winner, lose);
   if (checkedClock(lose) <= checkedClock(win)) return win;
   return {
     ...win,

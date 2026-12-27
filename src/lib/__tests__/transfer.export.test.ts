@@ -77,7 +77,7 @@ function tacoKit(): Kit {
   const kit = makeKit('Taco night');
   kit.items = [
     makeKitItem('Taco shells', 'en', 'Pantry', 2),
-    makeKitItem('Salsa', 'en', 'Pantry'),
+    { ...makeKitItem('Salsa', 'en', 'Pantry'), note: 'The hot one', noteAt: 5, noteOf: 'x' },
   ];
   return kit;
 }
@@ -146,7 +146,7 @@ describe('only these fields are in the file', () => {
       'quantity',
     ]);
     expect(fields(file.kits)).toEqual(['items', 'name']);
-    expect(fields(file.kits[0].items)).toEqual(['category', 'name', 'quantity']);
+    expect(fields(file.kits[0].items)).toEqual(['category', 'name', 'note', 'quantity']);
   });
 });
 

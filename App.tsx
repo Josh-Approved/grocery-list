@@ -30,6 +30,7 @@ import { AppShell } from './src/shell/AppShell';
 import { tabBarSidePadding } from './src/navigation/tabBarSidePadding';
 import { useListsStore } from './src/store/lists';
 import { useKitsStore } from './src/store/kits';
+import { loadKitAdds } from './src/store/kitAdds';
 import { useAccountStore } from './src/store/account';
 import ListsHomeScreen from './src/screens/ListsHomeScreen';
 import ListDetailScreen from './src/screens/ListDetailScreen';
@@ -148,6 +149,7 @@ export default function App() {
     hydrate();
     hydrateAccount();
     hydrateKits();
+    void loadKitAdds();
   }, [hydrate, hydrateAccount, hydrateKits]);
 
   // Sync engine: start once lists AND kits have been read, since it sends and

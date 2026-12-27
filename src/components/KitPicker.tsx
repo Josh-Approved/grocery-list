@@ -2,8 +2,8 @@
  * KitPicker — the "Kits" tab inside the list Add-items sheet.
  *
  * Lists every kit you've built; tapping one drops all its ingredients onto the
- * current list in a single tap, with their remembered quantities + aisles. Items
- * already on the list are skipped (no doubling up), and the add is undoable. You
+ * current list in a single tap, with their remembered quantities + aisles.
+ * Numbers of items already on the list add up, and the add is undoable. You
  * don't build kits here — that's the Kits tab — you select them.
  *
  * Cross-platform: pure RN, design-system tokens. Lives inside a parent that
@@ -17,8 +17,9 @@ import { Plus } from 'lucide-react-native';
 import { Snackbar } from './Snackbar';
 import { useListsStore } from '../store/lists';
 import { useKitsStore } from '../store/kits';
+import { addKitToList } from '../store/kitAdds';
 import { visibleItems } from '../data/list';
-import { kitItemCount, visibleKitItems, visibleKits, type Kit } from '../data/kit';
+import { kitItemCount, kitKey, visibleKitItems, visibleKits, type Kit } from '../data/kit';
 import { t } from '../i18n';
 import {
   useTheme,
@@ -42,9 +43,6 @@ export default function KitPicker({ listId }: Props) {
   const s = makeStyles(c);
 
   const list = useListsStore((st) => st.lists.find((l) => l.id === listId));
-  const addKitItems = useListsStore((st) => st.addKitItems);
-  const removeItems = useListsStore((st) => st.removeItems);
-  const restoreItems = useListsStore((st) => st.restoreItems);
   const kits = useKitsStore((st) => st.kits);
 
   const [snack, setSnack] = useState<{
@@ -65,40 +63,22 @@ export default function KitPicker({ listId }: Props) {
 
   const addKit = useCallback(
     (kit: Kit) => {
-      const items = visibleKitItems(kit);
-      if (items.length === 0) {
+      const done = addKitToList(listId, kitKey(kit));
+      if (done.empty) {
         setSnack({ message: t('kits.kitEmpty') });
         return;
       }
-      const { added, revived } = addKitItems(
-        listId,
-        items.map((it) => ({
-          name: it.name,
-          quantity: it.quantity,
-          category: it.category,
-        }))
-      );
       Haptics.selectionAsync().catch(() => {});
-      const total = added.length + revived.length;
-      if (total === 0) {
+      if (done.count === 0) {
         setSnack({ message: t('kits.allPresent') });
         return;
       }
-      const ids = added.map((it) => it.id);
       setSnack({
-        message: t(total === 1 ? 'kits.addedOne' : 'kits.addedOther', {
-          count: total,
-        }),
-        // Undo removes what was newly added and puts revived rows back to
-        // their pre-kit state (crossed off) — it must never delete a row
-        // that existed before the tap.
-        undo: () => {
-          removeItems(listId, ids);
-          restoreItems(listId, revived);
-        },
+        message: t(done.count === 1 ? 'kits.addedOne' : 'kits.addedOther', { count: done.count }),
+        undo: done.undo,
       });
     },
-    [addKitItems, removeItems, restoreItems, listId]
+    [listId]
   );
 
   const renderItem = useCallback(
@@ -148,7 +128,7 @@ export default function KitPicker({ listId }: Props) {
     <View style={s.flex}>
       <FlatList
         data={data}
-        keyExtractor={(k) => k.id}
+        keyExtractor={kitKey}
         renderItem={renderItem}
         ItemSeparatorComponent={() => <View style={s.sep} />}
         contentContainerStyle={data.length === 0 ? s.emptyWrap : s.listContent}

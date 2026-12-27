@@ -18,8 +18,9 @@ import { ChevronLeft, MoreHorizontal, Plus, Pencil } from 'lucide-react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../../App';
 import { useKitsStore } from '../store/kits';
+import { followKit } from '../store/kitPlaces';
 import { MAX_QTY } from '../data/list';
-import { visibleKitItems, kitItemCount, type KitItem } from '../data/kit';
+import { visibleKitItems, kitItemCount, kitKey, type KitItem } from '../data/kit';
 import { Snackbar } from '../components/Snackbar';
 import { SwipeRow } from '../components/SwipeRow';
 import { Stepper } from '../components/Stepper';
@@ -41,11 +42,12 @@ import { boundedContent } from '../theme';
 type Props = NativeStackScreenProps<RootStackParamList, 'KitDetail'>;
 
 export default function KitDetailScreen({ route, navigation }: Props) {
-  const { kitId } = route.params;
+  // A kit's key, and the one it goes by now if it was given another.
+  const kitId = useKitsStore((st) => followKit(st.kits, route.params.kitId));
   const { c } = useTheme();
   const s = makeStyles(c);
 
-  const kit = useKitsStore((st) => st.kits.find((k) => k.id === kitId));
+  const kit = useKitsStore((st) => st.kits.find((k) => kitKey(k) === kitId));
   const renameKit = useKitsStore((st) => st.renameKit);
   const duplicateKit = useKitsStore((st) => st.duplicateKit);
   const deleteKit = useKitsStore((st) => st.deleteKit);

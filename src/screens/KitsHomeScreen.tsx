@@ -16,7 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Plus, MoreHorizontal, ChevronRight, Settings } from 'lucide-react-native';
 import type { KitsTabProps } from './navTypes';
 import { useKitsStore } from '../store/kits';
-import { kitItemCount, visibleKits, type Kit } from '../data/kit';
+import { kitItemCount, kitKey, visibleKits, type Kit } from '../data/kit';
 import { useActionMenu, usePrompt, useConfirm } from '../components/Dialogs';
 import { t } from '../i18n';
 import {
@@ -78,12 +78,12 @@ export default function KitsHomeScreen({ navigation }: Props) {
                 initialValue: kit.name,
                 selectAll: true,
                 confirmLabel: t('common.save'),
-                onSubmit: (name) => renameKit(kit.id, name),
+                onSubmit: (name) => renameKit(kitKey(kit), name),
               }),
           },
           {
             label: t('kits.duplicate'),
-            onPress: () => duplicateKit(kit.id),
+            onPress: () => duplicateKit(kitKey(kit)),
           },
           {
             label: t('common.delete'),
@@ -94,7 +94,7 @@ export default function KitsHomeScreen({ navigation }: Props) {
                 message: t('kits.deleteKitConfirm'),
                 confirmLabel: t('common.delete'),
                 destructive: true,
-                onConfirm: () => deleteKit(kit.id),
+                onConfirm: () => deleteKit(kitKey(kit)),
               }),
           },
         ],
@@ -109,7 +109,7 @@ export default function KitsHomeScreen({ navigation }: Props) {
       return (
         <Pressable
           style={({ pressed }) => [s.row, pressed && s.rowPressed]}
-          onPress={() => navigation.navigate('KitDetail', { kitId: item.id })}
+          onPress={() => navigation.navigate('KitDetail', { kitId: kitKey(item) })}
           accessibilityRole="button"
           accessibilityLabel={t('kits.kitSummary', { name: item.name, count })}
         >
@@ -179,7 +179,7 @@ export default function KitsHomeScreen({ navigation }: Props) {
         testID="home-list"
         style={s.flex}
         data={data}
-        keyExtractor={(k: Kit) => k.id}
+        keyExtractor={kitKey}
         renderItem={renderItem}
         contentContainerStyle={data.length === 0 ? s.emptyWrap : s.listContent}
         ListHeaderComponent={bigText ? header : undefined}

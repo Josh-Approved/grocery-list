@@ -19,6 +19,7 @@
  */
 
 import type { Kit } from '../data/kit';
+import { mergeNote } from '../data/note';
 import { extraFields, mergeExtra } from './mergeExtra';
 import { mergeRecordSet } from './mergeRecordSet';
 
@@ -58,7 +59,7 @@ export function mergeKit(local: Kit, remote: Kit): Kit {
     nameUpdatedAt: nameClock(nameHead),
     // Always merge the item sets — two live devices may have edited different
     // ingredients of the same kit while disconnected.
-    items: mergeRecordSet(local.items, remote.items),
+    items: mergeRecordSet(local.items, remote.items, mergeNote),
     deletedAt: head.deletedAt,
     createdAt: Math.min(local.createdAt, remote.createdAt),
     updatedAt: Math.max(local.updatedAt, remote.updatedAt),
@@ -101,7 +102,7 @@ function followNewIds(byId: Map<string, Kit>): void {
         ...now,
         name: nameHead.name,
         nameUpdatedAt: nameClock(nameHead),
-        items: mergeRecordSet(now.items, old.items),
+        items: mergeRecordSet(now.items, old.items, mergeNote),
       };
       if (JSON.stringify(next) === JSON.stringify(now)) continue;
       byId.set(now.id, next);

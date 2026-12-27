@@ -187,6 +187,13 @@ describe('what a list keeps', () => {
   });
 });
 
+test('a note on a kit item comes along, and an older file without one is no damage', async () => {
+  const items = [{ name: 'Beef', quantity: 1, category: 'Deli', note: '500 g' }, { name: 'Salsa', quantity: 1, category: 'Pantry' }];
+  const res = await importFile(file([], { kits: [{ name: 'Tacos', items }] }));
+  expect(res.kits[0].items.map((it) => it.note)).toEqual(['500 g', undefined]);
+  expect(res.leftOut).toBe(false);
+});
+
 describe('names of imported lists', () => {
   const imported = async (inFile: string[], onPhone: string[] = []) => {
     mockFile.text = JSON.stringify(file(inFile.map((name) => list([milk], { name }))));

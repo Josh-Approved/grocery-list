@@ -39,6 +39,9 @@ export interface GroceryItem {
   /** Integer, 1..MAX_QTY. */
   quantity: number;
   note?: string;
+  /** When the note was written, and which words that date is for: note.ts. */
+  noteAt?: number;
+  noteOf?: string;
   category: Category;
   checked: boolean;
   checkedAt?: number;

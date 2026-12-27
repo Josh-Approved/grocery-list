@@ -72,7 +72,7 @@ interface ExportedList {
 
 interface ExportedKit {
   name: string;
-  items: { name: string; quantity: number; category: Category }[];
+  items: { name: string; quantity: number; note?: string; category: Category }[];
 }
 
 interface ExportFile {
@@ -109,6 +109,7 @@ function exportedKit(kit: Kit): ExportedKit {
     items: visibleKitItems(kit).map((it) => ({
       name: it.name,
       quantity: it.quantity,
+      note: it.note,
       category: it.category,
     })),
   };
@@ -263,9 +264,10 @@ function readList(r: Fields, damaged: Damaged): GroceryList | null {
 
 function readKitItem(r: Fields, damaged: Damaged): KitItem | null {
   const name = text(r.name, damaged);
-  return name
-    ? makeKitItem(name, 'en', aisle(r.category, damaged), quantity(r.quantity, damaged))
-    : null;
+  if (!name) return null;
+  const item = makeKitItem(name, 'en', aisle(r.category, damaged), quantity(r.quantity, damaged));
+  item.note = text(r.note, damaged) || undefined;
+  return item;
 }
 
 function readKit(r: Fields, damaged: Damaged): Kit | null {

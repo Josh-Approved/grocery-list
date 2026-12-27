@@ -19,7 +19,7 @@ import {
 import { useReducedMotion } from './Dialogs';
 import ItemPicker from './ItemPicker';
 import { useKitsStore } from '../store/kits';
-import { visibleKitItems } from '../data/kit';
+import { kitKey, visibleKitItems } from '../data/kit';
 import { t, pickLocale, getLocale, CANONICAL_LOCALES } from '../i18n';
 import { useLocalePreference } from '../i18n/localePreference';
 import {
@@ -42,7 +42,7 @@ export default function AddIngredientsSheet({ visible, kitId, onClose }: Props) 
   const s = makeStyles(c);
   const reduced = useReducedMotion();
 
-  const kit = useKitsStore((st) => st.kits.find((k) => k.id === kitId));
+  const kit = useKitsStore((st) => st.kits.find((k) => kitKey(k) === kitId));
   const addKitItem = useKitsStore((st) => st.addKitItem);
 
   const { pref } = useLocalePreference();

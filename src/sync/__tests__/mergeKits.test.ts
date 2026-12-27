@@ -9,6 +9,8 @@
  */
 import { mergeKit, mergeKits } from '../mergeKits';
 import type { Kit, KitItem } from '../../data/kit';
+import { withNote } from '../../data/note';
+import { mergeKits as mergeKits1015 } from '../../../qa/compat/phone-1.0.15/sync/mergeKits';
 
 function item(over: Partial<KitItem> & { id: string }): KitItem {
   return {
@@ -186,5 +188,28 @@ describe('mergeKit — name clock details', () => {
       expect(out.createdAt).toBe(3);
       expect(out.updatedAt).toBe(20);
     }
+  });
+});
+
+describe('a note on a kit item', () => {
+  const plain = item({ id: 'x', updatedAt: 10 });
+  const noted: KitItem = { ...withNote(plain, '500 g', 20), updatedAt: 20 };
+  const later: KitItem = { ...plain, quantity: 4, updatedAt: 30 };
+  const of = (it: KitItem) => [kit({ id: 'a', items: [it], updatedAt: it.updatedAt })];
+  const only = (ks: Kit[]) => ks[0].items[0];
+
+  test('is not undone by a number changed elsewhere, even later', () => {
+    for (const merged of [mergeKits(of(noted), of(later)), mergeKits(of(later), of(noted))]) {
+      expect(only(merged)).toMatchObject({ note: '500 g', quantity: 4 });
+    }
+  });
+
+  test('stays when a phone on 1.0.15 changes the item and sends it back', () => {
+    const there = mergeKits1015([], of(noted));
+    const changed = of({ ...only(there), quantity: 4, updatedAt: 30 });
+    const here = only(mergeKits(of(noted), changed));
+    expect(here).toMatchObject({ note: '500 g', quantity: 4 });
+    // And both phones hold the same once it has gone back once more.
+    expect(only(mergeKits1015(changed, of(here)))).toEqual(here);
   });
 });

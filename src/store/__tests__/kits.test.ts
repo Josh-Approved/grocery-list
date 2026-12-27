@@ -2,8 +2,8 @@
  * Kit store + the kit→list add seam.
  *
  * Pins the two Josh-decided behaviours:
- *   - selecting a kit onto a list adds every ingredient ONCE, skipping anything
- *     already on the list (no doubling up), carrying the remembered quantity; and
+ *   - selecting a kit onto a list adds every ingredient ONCE, raising the number
+ *     of anything already there, carrying the remembered quantity; and
  *   - building a kit de-dupes a re-added ingredient by bumping its quantity.
  *
  * State-only: the SQLite persist is fire-and-forget and its failure in node is
@@ -40,7 +40,7 @@ beforeEach(() => {
 });
 
 describe('lists.addKitItems — selecting a kit onto a list', () => {
-  test('adds every ingredient once, skipping what is already on the list', () => {
+  test('adds every ingredient once, and raises the number of one that is already on the list', () => {
     const listId = useListsStore.getState().createList('Weekly');
     useListsStore.getState().addItem(listId, 'Celery');
 
@@ -50,7 +50,8 @@ describe('lists.addKitItems — selecting a kit onto a list', () => {
       { name: 'Rotisserie chicken', quantity: 3, category: 'Meat & seafood' },
     ]);
 
-    // Celery was already present → skipped; the other two added.
+    // Celery was already present → its number went up; the other two added.
+    expect(liveItems(listId).find((it) => it.name === 'Celery')!.quantity).toBe(3);
     expect(added.map((it) => it.name).sort()).toEqual(
       ['Mayonnaise', 'Rotisserie chicken'].sort()
     );
@@ -75,14 +76,14 @@ describe('lists.addKitItems — selecting a kit onto a list', () => {
     ]);
     expect(first).toHaveLength(1);
 
-    // Adding the same kit again now finds everything present.
+    // Adding the same kit again finds everything present: no new rows.
     const { added: second } = useListsStore.getState().addKitItems(listId, [
       { name: 'Eggs', quantity: 1, category: 'Dairy & eggs' },
     ]);
     expect(second).toHaveLength(0);
   });
 
-  test('a crossed-off match is revived (unchecked, qty 1, content clock stamped) and returned as a snapshot', () => {
+  test('a crossed-off match is revived (unchecked, the number the kit has, content clock stamped) and returned as a snapshot', () => {
     const listId = useListsStore.getState().createList('Weekly');
     useListsStore.getState().addItem(listId, 'Celery');
     const celery = liveItems(listId)[0];
@@ -101,8 +102,8 @@ describe('lists.addKitItems — selecting a kit onto a list', () => {
 
     const after = liveItems(listId)[0];
     expect(after.checked).toBe(false);
-    expect(after.quantity).toBe(1);
-    // The qty reset is a content change — it must out-clock a partner's
+    expect(after.quantity).toBe(2);
+    // The new number is a content change — it must out-clock a partner's
     // stale copy or the merge reverts it.
     expect(after.updatedAt).toBeGreaterThan(beforeUpdatedAt);
   });

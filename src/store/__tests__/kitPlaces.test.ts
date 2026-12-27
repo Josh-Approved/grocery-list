@@ -20,7 +20,7 @@ jest.mock('../db', () => ({
 
 import { useKitsStore } from '../kits';
 import { useListsStore } from '../lists';
-import { JUST_YOU, kitsForList, placeOf, sameKitKey } from '../kitPlaces';
+import { JUST_YOU, kitsByPlace, kitsForList, placeOf, sameKitKey } from '../kitPlaces';
 import { kitKey, makeKit, makeKitItem, visibleKitItems, visibleKits, type Kit } from '../../data/kit';
 import { makeList, type GroceryList } from '../../data/list';
 import { mergeKits } from '../../sync/mergeKits';
@@ -251,4 +251,52 @@ describe('fields this version does not know', () => {
 test('the same kit is the same whatever order its items are in', () => {
   const items = [makeKitItem('Salsa', 'en', 'Pantry'), makeKitItem('Beef', 'en', 'Deli')];
   expect(sameKitKey(kit('k', 'A', { items }))).toBe(sameKitKey(kit('k', 'B', { items: [...items].reverse() })));
+});
+
+test('a note makes it another kit, an empty one does not', () => {
+  const withNote = (note?: string) => sameKitKey(kit('k', 'A', { items: [{ ...makeKitItem('Salsa', 'en', 'Pantry'), note }] }));
+  expect(withNote('hot')).not.toBe(withNote());
+  expect(withNote('')).toBe(withNote());
+});
+
+test('the Kits screen shows just-you kits first, then each list that has any', () => {
+  const kits = [kit('b', 'B'), kit('mine'), kit('gone', 'A', { deletedAt: at })];
+  const groups = kitsByPlace(kits, L().lists);
+  expect(groups.map((g) => [g.place, g.list?.id, g.kits.map(kitKey)])).toEqual([
+    [JUST_YOU, undefined, ['mine']],
+    ['B', 'B', ['B/b']],
+  ]);
+});
+
+test('a kit left over from a deleted list shows as just yours, unless the same one is still somewhere', () => {
+  const kits = [kit('k', 'A'), kit('k', 'left'), kit('own', 'left')];
+  const groups = kitsByPlace(kits, L().lists);
+  expect(groups.map((g) => [g.place, g.kits.map(kitKey)])).toEqual([
+    [JUST_YOU, ['left/own']],
+    ['A', ['A/k']],
+  ]);
+});
+
+describe('bringing a deleted kit back', () => {
+  test('it is back for everyone on the list, whoever deleted it', () => {
+    const theirs = kit('k', 'A', { deletedAt: at + 5, updatedAt: at + 5 });
+    useKitsStore.setState({ kits: [theirs] });
+    expect(K().restoreKit('A/k')).toBe(true);
+    expect(names('A')).toEqual(['Kit k']);
+    expect(visibleKits(mergeKits([theirs], K().kits))).toHaveLength(1);
+    expect(visibleKits(mergeKits(K().kits, [theirs]))).toHaveLength(1);
+  });
+
+  test('also when the deletion is dated ahead of this phone', () => {
+    const ahead = Date.now() + 60_000;
+    const theirs = kit('k', 'A', { deletedAt: ahead });
+    useKitsStore.setState({ kits: [theirs] });
+    K().restoreKit('A/k');
+    expect(visibleKits(mergeKits(K().kits, [theirs]))).toHaveLength(1);
+  });
+
+  test('not one that is still there, unknown, or only went on under a new id', () => {
+    useKitsStore.setState({ kits: [kit('k', 'A'), kit('old', 'A', { deletedAt: at, nowId: 'new' })] });
+    expect(['A/k', 'A/none', 'A/old'].map((key) => K().restoreKit(key))).toEqual([false, false, false]);
+  });
 });

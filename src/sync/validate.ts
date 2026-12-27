@@ -110,6 +110,16 @@ function rowFixes(raw: Fields): Fields | null {
   const damaged = !deleted && Object.keys(fixes).length > 0;
   if (damaged || !isStamp(raw.updatedAt)) fixes.updatedAt = 0;
 
+  if (raw.note !== undefined && typeof raw.note !== 'string') {
+    fixes.note = undefined;
+    if (!deleted) fixes.updatedAt = 0;
+  }
+  // Without a usable date of its own a note counts from the item's.
+  if (isBadStamp(raw.noteAt) || (raw.noteOf != null && typeof raw.noteOf !== 'string')) {
+    if ('noteAt' in raw) fixes.noteAt = undefined;
+    if ('noteOf' in raw) fixes.noteOf = undefined;
+  }
+
   // An amount outside the app's range is still what someone meant, so it is
   // brought into range and keeps its date.
   const q = raw.quantity as number;
@@ -120,10 +130,6 @@ function rowFixes(raw: Fields): Fields | null {
 export function usableItem(raw: unknown): GroceryItem | null {
   const fixes = isRecord(raw) ? rowFixes(raw) : null;
   if (!isRecord(raw) || !fixes) return null;
-  if (raw.note !== undefined && typeof raw.note !== 'string') {
-    fixes.note = undefined;
-    if (!isStamp(raw.deletedAt)) fixes.updatedAt = 0;
-  }
   if (!isStamp(raw.addedAt)) fixes.addedAt = 0;
   // The check mark merges by its own two dates, so those are what a bad one loses.
   const checkOk = typeof raw.checked === 'boolean';
