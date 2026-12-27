@@ -17,15 +17,7 @@ const mockDeleted: string[] = [];
 const mockKits: { ready: Promise<void> | null } = { ready: null };
 const mockClock = { unreadable: false };
 const mockDb = {
-  // The one step that gives the kits of an older version their places.
-  execAsync: async (sql: string) => {
-    for (const [, place] of sql.matchAll(/INTO placed_kits \([^)]*\) SELECT '([^']*)'/g)) {
-      const table = (mockTables.placed_kits ??= []);
-      for (const row of mockTables.kits) {
-        if (!table.some((r) => r.place === place && r.id === row.id)) table.push({ place, ...row, extra: null });
-      }
-    }
-  },
+  execAsync: async () => {},
   getFirstAsync: async (sql: string) => {
     if (mockClock.unreadable && /FROM sync_meta/.test(sql)) throw new Error('disk I/O error');
     return null;
@@ -38,15 +30,29 @@ const mockDb = {
     return from ? (mockTables[from[1]] ?? []).map((r) => ({ ...r })) : [];
   },
   runAsync: async (sql: string, params: unknown[] = []) => {
+    // The step that gives the kits of an older version their places.
+    if (/INSERT OR IGNORE INTO placed_kits/.test(sql)) {
+      const places = params.slice(0, sql.match(/SELECT \? AS place/g)!.length);
+      const table = (mockTables.placed_kits ??= []);
+      for (const row of mockTables.kits.filter((r) => params.slice(places.length).includes(r.id))) {
+        for (const place of places) {
+          if (!table.some((r) => r.place === place && r.id === row.id)) table.push({ place, ...row, extra: null });
+        }
+      }
+      return;
+    }
     const insert = /INSERT OR REPLACE INTO (\w+)\s*\(([^)]+)\)/.exec(sql);
     if (insert) {
-      const row: Row = {};
-      insert[2].split(',').forEach((c, i) => (row[c.trim()] = params[i]));
-      const key = 'id' in row ? 'id' : 'k';
+      const columns = insert[2].split(',').map((c) => c.trim());
       const table = (mockTables[insert[1]] ??= []);
-      const at = table.findIndex((r) => r[key] === row[key] && r.place === row.place);
-      if (at >= 0) table[at] = row;
-      else table.push(row);
+      for (let from = 0; from < params.length; from += columns.length) {
+        const row: Row = {};
+        columns.forEach((c, i) => (row[c] = params[from + i]));
+        const key = 'id' in row ? 'id' : 'k';
+        const at = table.findIndex((r) => r[key] === row[key] && r.place === row.place);
+        if (at >= 0) table[at] = row;
+        else table.push(row);
+      }
       return;
     }
     const del = /DELETE FROM (\w+) WHERE id = \?/.exec(sql);
@@ -193,7 +199,8 @@ describe('healthy data is left alone', () => {
   test('every list and kit loads exactly as saved, and nothing is written back', async () => {
     const shared = list('Shared', newSecret());
     shared.items.push({ ...makeItem('Gone'), deletedAt: Date.now() });
-    const kits = [kit('Tacos'), { ...kit('Old'), deletedAt: Date.now() }];
+    // The one that changed last comes first.
+    const kits = [{ ...kit('Old'), deletedAt: Date.now() }, kit('Tacos')].sort((a, b) => b.updatedAt - a.updatedAt);
     mockTables.lists = [listRow(shared), listRow(list('Party'))];
     mockTables.kits = kits.map((k) => kitRow(k));
     const before = asOldVersionLeftIt();

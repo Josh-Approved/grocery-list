@@ -17,8 +17,21 @@
 import * as SQLite from 'expo-sqlite';
 import { getDb as getSharedDb } from '../storage/kv';
 import type { GroceryList } from '../data/list';
-import type { Kit } from '../data/kit';
+import { kitKey, type Kit } from '../data/kit';
 import { logError } from '../feedback/log';
+import {
+  META_KITS_HOME,
+  META_KITS_PLACED_AT,
+  META_WHATS_NEW,
+  dropOldKits,
+  hasTable,
+  planTakeOver,
+  rememberMove,
+  takeOver,
+  type KitRow,
+} from './oldKits';
+
+export { META_KITS_HOME, META_WHATS_NEW };
 
 let _dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
@@ -77,6 +90,45 @@ async function openDb(): Promise<SQLite.SQLiteDatabase> {
       count    INTEGER NOT NULL,
       lastUsed INTEGER NOT NULL
     );
+  `);
+  const cols = await _db.getAllAsync<{ name: string }>('PRAGMA table_info(lists)');
+  listColumns = new Set(cols.map((c) => c.name));
+  await addWhatIsNew(_db).catch((err) => logError('db', err, { during: 'upgrade' }));
+  return _db;
+}
+
+/** Columns of the lists table that the first version didn't have. */
+const ADDED_TO_LISTS = [['nameUpdatedAt', 'INTEGER'], ['extra', 'TEXT']];
+/** The columns that table has on this phone. */
+let listColumns = new Set<string>();
+/** Whether everything this version adds to the database is there. */
+let upToDate = false;
+
+/**
+ * Add what older versions don't have: this version's kits table, and two columns
+ * on the lists. (`nameUpdatedAt` is the name's own merge clock: rows from before
+ * it stay NULL, see rowToList. `extra` holds fields this version doesn't know, so
+ * that they survive a restart.)
+ *
+ * On a phone with no space left this fails. The lists and kits that are there
+ * still have to show then, so nothing else waits for it, and it is tried again
+ * before every change (see writable).
+ */
+async function addWhatIsNew(db: SQLite.SQLiteDatabase): Promise<void> {
+  upToDate = false;
+  for (const [column, type] of ADDED_TO_LISTS) {
+    if (listColumns.has(column)) continue;
+    try {
+      await db.execAsync(`ALTER TABLE lists ADD COLUMN ${column} ${type}`);
+    } catch (err) {
+      // Another connection (a second app instance, a restored background task)
+      // may have added the column since it was looked for. The column exists
+      // either way. Anything else is a real error.
+      if (!/duplicate column name/i.test(String(err))) throw err;
+    }
+    listColumns.add(column);
+  }
+  await db.execAsync(`
     CREATE TABLE IF NOT EXISTS placed_kits (
       place         TEXT NOT NULL,
       id            TEXT NOT NULL,
@@ -90,27 +142,7 @@ async function openDb(): Promise<SQLite.SQLiteDatabase> {
       PRIMARY KEY (place, id)
     );
   `);
-  // Migration: columns added after first release, missing on old installs.
-  // `nameUpdatedAt` is the name's own merge clock (existing rows stay NULL →
-  // rowToList falls back to createdAt); `extra` holds fields this version
-  // doesn't know, so that they survive a restart.
-  const cols = await _db.getAllAsync<{ name: string }>(
-    'PRAGMA table_info(lists)'
-  );
-  for (const [column, type] of [['nameUpdatedAt', 'INTEGER'], ['extra', 'TEXT']]) {
-    if (cols.some((c) => c.name === column)) continue;
-    try {
-      await _db.execAsync(`ALTER TABLE lists ADD COLUMN ${column} ${type}`);
-    } catch (err) {
-      // Another connection (a second app instance, a restored background task)
-      // may have added the column between the PRAGMA above and here. Losing
-      // that race is fine — the column exists either way, and throwing would
-      // fail hydration and show an upgrading user an empty list. Anything else
-      // is a real error and still propagates.
-      if (!/duplicate column name/i.test(String(err))) throw err;
-    }
-  }
-  return _db;
+  upToDate = true;
 }
 
 // ---------- Item history (local autocomplete; never synced, never external) --
@@ -238,26 +270,34 @@ export async function loadAllLists(): Promise<unknown[]> {
 
 export async function saveList(list: GroceryList): Promise<void> {
   const db = await writable();
+  // A list shared while the kits still have to be moved, and where they go
+  // couldn't be saved either: were its key saved now, the next launch would put
+  // the kits on it. The key is saved with the list once there is space again.
+  const early = pending !== null && !pending.remembered && !pending.shared.includes(list.id);
+  const values: [string, string | number | null][] = [
+    ['id', list.id],
+    ['name', list.name],
+    ['nameUpdatedAt', list.nameUpdatedAt],
+    ['items', JSON.stringify(list.items)],
+    ['categoryOrder', JSON.stringify(list.categoryOrder)],
+    ['shareIdentity', list.shareIdentity && !early ? JSON.stringify(list.shareIdentity) : null],
+    ['createdAt', list.createdAt],
+    ['updatedAt', list.updatedAt],
+    ['extra', extraOf(list, LIST_COLUMNS)],
+  ];
+  const known = values.filter(([column]) => !ADDED_TO_LISTS.some(([added]) => added === column) || listColumns.has(column));
   await db.runAsync(
-    `INSERT OR REPLACE INTO lists
-       (id, name, nameUpdatedAt, items, categoryOrder, shareIdentity, createdAt, updatedAt, extra)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      list.id,
-      list.name,
-      list.nameUpdatedAt,
-      JSON.stringify(list.items),
-      JSON.stringify(list.categoryOrder),
-      list.shareIdentity ? JSON.stringify(list.shareIdentity) : null,
-      list.createdAt,
-      list.updatedAt,
-      extraOf(list, LIST_COLUMNS),
-    ]
+    `INSERT OR REPLACE INTO lists (${known.map(([column]) => column).join(', ')})
+     VALUES (${known.map(() => '?').join(', ')})`,
+    known.map(([, value]) => value)
   );
+  if (early && list.shareIdentity) unsavedLists.set(list.id, list);
+  else unsavedLists.delete(list.id);
 }
 
 export async function deleteListFromDb(id: string): Promise<void> {
   const db = await writable();
+  unsavedLists.delete(id);
   await db.runAsync('DELETE FROM lists WHERE id = ?', [id]);
 }
 
@@ -268,20 +308,6 @@ export async function deleteListFromDb(id: string): Promise<void> {
 // `deletedAt` set so a delete converges across devices (a place's kits are a
 // record set, like list items); loadAllKits returns them and the store filters
 // for the UI but keeps them for merge.
-
-interface OldKitRow {
-  id: string;
-  name: string;
-  nameUpdatedAt: number | null;
-  items: string;
-  createdAt: number;
-  updatedAt: number;
-  deletedAt: number | null;
-}
-interface KitRow extends OldKitRow {
-  place: string;
-  extra?: string | null;
-}
 
 const KIT_COLUMNS = [
   'place', 'id', 'name', 'nameUpdatedAt', 'items', 'createdAt', 'updatedAt', 'deletedAt',
@@ -301,135 +327,125 @@ function rowToKit(row: KitRow): { [K in keyof Kit]: unknown } {
   };
 }
 
-/** sync_meta keys written by the step below. */
-export const META_KITS_PLACED_AT = 'kitsPlacedAt';
-/** The one shared list this phone's kits went to, where new kits start too. */
-export const META_KITS_HOME = 'kitsHome';
-/** 'one' or 'several' shared lists: the "what changed" note is still to show. */
-export const META_WHATS_NEW = 'whatsNew';
-
-/** How long the kits stay in the table older versions used, after the move. */
-export const KEEP_OLD_KITS_MS = 90 * 24 * 3600 * 1000;
-
-/** Set while the move hasn't been saved: the shared lists it was worked out for.
- *  Another try uses these, not the lists of that moment, or kits could go to a
- *  list that was shared in between. */
-let unplaced: string[] | null = null;
-
-const sqlText = (text: string) => `'${text.replace(/'/g, "''")}'`;
-
-/**
- * Up to 1.0.15 kits had no place: every kit went to every shared list. This
- * gives each one its place, once. With no shared list a kit stays this person's
- * own; otherwise every shared list gets its copy under the same id, deleted ones
- * included, so that phones making this same move by themselves end up with the
- * same kits. Rows are copied as they are, unreadable ones too.
- *
- * It is one transaction, so it happens whole or not at all. The old table is
- * only read, and is kept for a while afterwards.
- */
-async function placeOldKits(
-  db: SQLite.SQLiteDatabase,
-  sharedLists: string[],
-  hasOldKits: boolean
-): Promise<void> {
-  const places = sharedLists.length > 0 ? sharedLists : [''];
-  const meta: [string, string][] = [[META_KITS_PLACED_AT, String(Date.now())]];
-  if (sharedLists.length > 0) meta.push([META_WHATS_NEW, sharedLists.length === 1 ? 'one' : 'several']);
-  if (hasOldKits && sharedLists.length === 1) {
-    const live = await db.getAllAsync('SELECT id FROM kits WHERE deletedAt IS NULL LIMIT 1');
-    if (live.length > 0) meta.push([META_KITS_HOME, sharedLists[0]]);
-  }
-  const columns = 'id, name, nameUpdatedAt, items, createdAt, updatedAt, deletedAt';
-  // OR IGNORE: on a second try, what was changed since the first one stays.
-  const copies = hasOldKits
-    ? places.map(
-        (place) =>
-          `INSERT OR IGNORE INTO placed_kits (place, ${columns}) SELECT ${sqlText(place)}, ${columns} FROM kits;`
-      )
-    : [];
-  try {
-    await db.execAsync(
-      [
-        'BEGIN IMMEDIATE;',
-        ...copies,
-        ...meta.map(([k, v]) => `INSERT OR REPLACE INTO sync_meta (k, v) VALUES (${sqlText(k)}, ${sqlText(v)});`),
-        'COMMIT;',
-      ].join('\n')
-    );
-  } catch (err) {
-    await db.execAsync('ROLLBACK;').catch(() => {}); // nothing was begun
-    throw err;
-  }
+function kitToRow(kit: Kit): KitRow {
+  return {
+    place: kit.place ?? '',
+    id: kit.id,
+    name: kit.name,
+    nameUpdatedAt: kit.nameUpdatedAt,
+    items: JSON.stringify(kit.items),
+    createdAt: kit.createdAt,
+    updatedAt: kit.updatedAt,
+    deletedAt: kit.deletedAt ?? null,
+    extra: extraOf(kit, KIT_COLUMNS),
+  };
 }
 
-async function hasTable(db: SQLite.SQLiteDatabase, name: string): Promise<boolean> {
-  const rows = await db.getAllAsync(
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
-    [name]
+const putKitRows = (db: SQLite.SQLiteDatabase) => async (rows: KitRow[]) => {
+  await db.runAsync(
+    `INSERT OR REPLACE INTO placed_kits
+       (place, id, name, nameUpdatedAt, items, createdAt, updatedAt, deletedAt, extra)
+     VALUES ${rows.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
+    rows.flatMap((row) => [
+      row.place, row.id, row.name, row.nameUpdatedAt, row.items, row.createdAt, row.updatedAt, row.deletedAt, row.extra ?? null,
+    ])
   );
-  return rows.length > 0;
+};
+
+/** Set while this launch's upgrade isn't finished: the shared lists it was
+ *  worked out for, and whether those are saved. */
+let pending: { shared: string[]; remembered: boolean } | null = null;
+/** Changes that have to wait for that, latest version of each. */
+const unsavedKits = new Map<string, Kit>();
+const unsavedLists = new Map<string, GroceryList>();
+let finishing: Promise<void> | null = null;
+
+async function readKitRows(db: SQLite.SQLiteDatabase): Promise<KitRow[]> {
+  // Not there yet on a phone that had no space for it.
+  if (!upToDate && !(await hasTable(db, 'placed_kits'))) return [];
+  return db.getAllAsync<KitRow>('SELECT * FROM placed_kits ORDER BY updatedAt DESC');
 }
 
-let placing: Promise<void> | null = null;
+/** Take over what is in the old kits table. Returns every kit there is, also
+ *  when saving fails: `pending` is left set then, and says so. */
+async function upgradeKits(db: SQLite.SQLiteDatabase, shared: string[]): Promise<KitRow[]> {
+  const placed = await readKitRows(db);
+  let plan;
+  try {
+    plan = await planTakeOver(db, shared, placed, rowToKit, kitToRow);
+  } catch (err) {
+    // On update day that is every kit there is. Later on it isn't.
+    const { length } = await db.getAllAsync('SELECT k FROM sync_meta WHERE k = ?', [META_KITS_PLACED_AT]);
+    if (length === 0) throw err;
+    logError('kits', err, { during: 'look for older' });
+    return placed;
+  }
+  pending = { shared, remembered: !plan.moving };
+  try {
+    if (plan.moving) {
+      await rememberMove(db, plan.moving);
+      pending.remembered = true;
+    }
+    if (!upToDate) await addWhatIsNew(db);
+    if (plan.due) await takeOver(db, plan, putKitRows(db));
+    pending = null;
+    if (plan.drop) await dropOldKits(db).catch(() => {}); // again next launch
+  } catch (err) {
+    logError('kits', err, { during: 'place' });
+  }
+  return plan.rows;
+}
+
+/** Run one upgrade step at a time. Others wait for it, whatever comes of it. */
+function oneAtATime(step: () => Promise<void>): Promise<void> {
+  const run = step();
+  finishing = run.catch(() => {}).finally(() => {
+    finishing = null;
+  });
+  return run;
+}
 
 /**
- * The database, ready for a change to a list or a kit. If the kits couldn't be
- * given their places at launch, that is tried again first. Saving and removing
- * both start here: were one to wait longer than the other, a list deleted right
- * after an edit would be saved again after it was removed.
+ * The database, ready for a change to a list or a kit. If the upgrade couldn't
+ * be finished at launch, that is tried again first, and then whatever had to
+ * wait for it is saved. Saving and removing both start here: were one to wait
+ * longer than the other, a list deleted right after an edit would be saved again
+ * after it was removed.
  */
 async function writable(): Promise<SQLite.SQLiteDatabase> {
   const db = await getDb();
-  if (unplaced) {
-    placing ??= placeOldKits(db, unplaced, true)
-      .then(() => {
-        unplaced = null;
-      })
-      .catch(() => {}) // the next change, or the next launch, tries again
-      .finally(() => {
-        placing = null;
-      });
-    await placing;
+  if (finishing) await finishing;
+  else if (pending || unsavedKits.size > 0 || unsavedLists.size > 0) {
+    // When it fails, the next change or the next launch tries again.
+    await oneAtATime(() => finishUpgrade(db)).catch(() => {});
   }
   return db;
 }
 
-/** Every saved kit, unchecked (see rowToList). The first call after an update
- *  from 1.0.15 or earlier gives the kits their places; `sharedLists` are the
- *  local ids of the lists that are shared on this phone. */
+async function finishUpgrade(db: SQLite.SQLiteDatabase): Promise<void> {
+  if (pending) await upgradeKits(db, pending.shared);
+  if (pending) return;
+  for (const [key, kit] of [...unsavedKits]) {
+    await putKitRows(db)([kitToRow(kit)]);
+    if (unsavedKits.get(key) === kit) unsavedKits.delete(key);
+  }
+  for (const [id, list] of [...unsavedLists]) {
+    // The rest of it is saved already.
+    await db.runAsync('UPDATE lists SET shareIdentity = ? WHERE id = ?', [JSON.stringify(list.shareIdentity), id]);
+    if (unsavedLists.get(id) === list) unsavedLists.delete(id);
+  }
+}
+
+/** Every saved kit, unchecked (see rowToKit). `sharedLists` are the local ids of
+ *  the lists that are shared on this phone: kits an older version left go there. */
 export async function loadAllKits(sharedLists: string[]): Promise<unknown[]> {
   const db = await getDb();
-  const read = () => db.getAllAsync<KitRow>('SELECT * FROM placed_kits ORDER BY updatedAt DESC');
-  unplaced = null;
-  const placedAt = await db.getFirstAsync<{ v: string }>('SELECT v FROM sync_meta WHERE k = ?', [
-    META_KITS_PLACED_AT,
-  ]);
-  if (placedAt) {
-    if (Date.now() - Number(placedAt.v) > KEEP_OLD_KITS_MS) {
-      await db.execAsync('DROP TABLE IF EXISTS kits').catch(() => {}); // again next launch
-    }
-    return (await read()).map(rowToKit);
-  }
-
-  const hasOldKits = await hasTable(db, 'kits');
-  try {
-    await placeOldKits(db, sharedLists, hasOldKits);
-    return (await read()).map(rowToKit);
-  } catch (err) {
-    logError('kits', err, { during: 'place' });
-    // Nothing was saved. Show the kits in the places they are going to.
-    unplaced = [...sharedLists];
-    const rows = await read();
-    const here = new Set(rows.map((r) => JSON.stringify([r.place, r.id])));
-    const old = hasOldKits ? await db.getAllAsync<OldKitRow>('SELECT * FROM kits ORDER BY updatedAt DESC') : [];
-    for (const place of sharedLists.length > 0 ? sharedLists : ['']) {
-      for (const row of old) {
-        if (!here.has(JSON.stringify([place, row.id]))) rows.push({ ...row, place });
-      }
-    }
-    return rows.map(rowToKit);
-  }
+  let rows: KitRow[] = [];
+  await oneAtATime(async () => {
+    pending = null;
+    rows = await upgradeKits(db, sharedLists);
+  });
+  return rows.map(rowToKit);
 }
 
 export async function saveKit(kit: Kit): Promise<void> {
@@ -440,27 +456,19 @@ export async function saveKit(kit: Kit): Promise<void> {
 export async function saveKits(kits: Kit[]): Promise<void> {
   if (kits.length === 0) return;
   const db = await writable();
-  await db.runAsync(
-    `INSERT OR REPLACE INTO placed_kits
-       (place, id, name, nameUpdatedAt, items, createdAt, updatedAt, deletedAt, extra)
-     VALUES ${kits.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
-    kits.flatMap((kit) => [
-      kit.place ?? '',
-      kit.id,
-      kit.name,
-      kit.nameUpdatedAt,
-      JSON.stringify(kit.items),
-      kit.createdAt,
-      kit.updatedAt,
-      kit.deletedAt ?? null,
-      extraOf(kit, KIT_COLUMNS),
-    ])
-  );
+  if (pending && (!pending.remembered || !upToDate)) {
+    // Saved now, a kit that still has to be moved could miss some of its places.
+    for (const kit of kits) unsavedKits.set(kitKey(kit), kit);
+    throw new Error('no space for the kits yet');
+  }
+  await putKitRows(db)(kits.map(kitToRow));
 }
 
 /** Remove a kit's row for good. Only for a kit that has been saved elsewhere. */
 export async function removeKitRow(place: string, id: string): Promise<void> {
   const db = await writable();
+  unsavedKits.delete(kitKey({ place, id }));
+  if (!upToDate) return;
   await db.runAsync('DELETE FROM placed_kits WHERE place = ? AND id = ?', [place, id]);
 }
 

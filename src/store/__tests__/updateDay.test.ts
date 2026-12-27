@@ -211,7 +211,7 @@ describe('nothing is lost', () => {
 
   test.each([
     ['the copying', /INSERT OR IGNORE INTO placed_kits/],
-    ['every write', /BEGIN|INSERT/],
+    ['every write', /INSERT/],
   ])('when %s fails, nothing is half done, the kits still show, and the next launch does it', async (_l, failing) => {
     oldList('home', KEY(1));
     oldList('work', KEY(2));
@@ -227,7 +227,7 @@ describe('nothing is lost', () => {
     expect(live(again)).toHaveLength(2);
   });
 
-  test('a failure part of the way through leaves nothing behind', async () => {
+  test('a failure part of the way through is made good by the next launch', async () => {
     oldList('home', KEY(1));
     oldList('work', KEY(2));
     oldKit('k1');
@@ -246,7 +246,7 @@ describe('nothing is lost', () => {
   test('a list shared after a failed try gets none of the kits', async () => {
     oldList('party');
     oldKit('k1');
-    disk().failOn = /BEGIN/;
+    disk().failOn = /INSERT/;
     const app = await launch();
     expect(live(app)).toHaveLength(1);
     disk().failOn = null;
@@ -260,7 +260,7 @@ describe('nothing is lost', () => {
     oldList('home', KEY(1));
     oldList('work', KEY(2));
     oldKit('k1');
-    if (failed) disk().failOn = /BEGIN/;
+    if (failed) disk().failOn = /INSERT/;
     const app = await launch();
     disk().failOn = null;
     app.lists.getState().addItem('work', 'Milk');
@@ -272,7 +272,7 @@ describe('nothing is lost', () => {
   test('an edit made after a failed try survives the next one', async () => {
     oldList('home', KEY(1));
     oldKit('k1');
-    disk().failOn = /BEGIN/;
+    disk().failOn = /INSERT OR IGNORE INTO placed_kits/;
     const app = await launch();
     app.kits.getState().renameKit('home/k1', 'My tacos');
     await wait();
@@ -289,11 +289,14 @@ describe('the old table', () => {
     const app = await launch();
     app.kits.getState().deleteKit('home/k1');
     await wait();
-    const day = Date.now();
-    clock = jest.spyOn(Date, 'now').mockReturnValue(day + 89 * DAY);
-    await launch();
-    expect(disk().rows('SELECT * FROM kits')).toEqual(before);
-    clock.mockReturnValue(day + 91 * DAY);
+    const start = Date.now();
+    clock = jest.spyOn(Date, 'now');
+    for (const day of [25, 50, 75, 89]) {
+      clock.mockReturnValue(start + day * DAY);
+      await launch();
+      expect(disk().rows('SELECT * FROM kits')).toEqual(before);
+    }
+    clock.mockReturnValue(start + 91 * DAY);
     const later = await launch();
     expect(tables()).not.toContain('kits');
     expect(later.kits.getState().getKit('home/k1')!.deletedAt).toBeDefined();
