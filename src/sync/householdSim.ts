@@ -713,6 +713,10 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     else if (!sameContents(moved, kit)) out.changed.push(`${p.name} moved ${mark} and it was different`);
     // The same kit was there already: then nothing new was put there.
     else if (!before.some((k) => k.deletedAt == null && markOf(k) === mark && spotsOf(p, k).includes(secret))) putAt(moved, [secret]);
+    else {
+      allow(mark ?? '', secret);
+      ledger.put(mark ?? '', moved, secret);
+    }
   }
 
   /** Bring back the kits from a file, some of which may still be here. */
