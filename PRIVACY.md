@@ -57,14 +57,14 @@ Once that's done for every shared list in the file, whoever has it gets nothing 
 
 ## Other companies involved
 
-- **Expo, in version 1.0.15 and earlier.** Expo makes the update tool built into those versions. Each time they start, they ask Expo's servers whether there's an update. Expo receives your internet address, the app version, whether you're on iPhone or Android, and a random ID created for your copy of the app. If the app failed to start last time, Expo also gets part of the error message. Your lists and kits aren't part of this check. Expo says it doesn't use this for advertising or combine it with data from other apps. Later versions have the update tool turned off and don't contact Expo.
+- **Expo, for app updates.** Expo makes the update tool built into the app. It lets us send a fix straight to your phone, without waiting for the store. Each time the app starts, it asks Expo's servers whether there's an update. Expo receives your internet address, the app version, whether you're on iPhone or Android, and a random ID created for your copy of the app. If the app failed to start last time, Expo also gets part of the error message. Your lists and kits aren't part of this check. Expo says it doesn't use this for advertising or combine it with data from other apps.
 - **Google, when you scan a share code on Android.** The app uses Google's barcode reader. The picture stays on your phone. The reader tells Google how it's working: your phone model and system version, the app's name and version, a random ID, details such as the picture size, and its speed and errors. Like any connection, it also shows Google your internet address. There's no setting to turn that off. On iPhone, Apple's scanner does this job on the phone.
 - **Apple or Google, for tips and ratings.** The app contacts their store when you open Support, to show the tip amounts, and when it asks if you'd like to rate it. They handle any payment or review. We never see your card details.
 - **The public relays, if you share or join a list.** What they can see is described above.
 
 ## What we hold
 
-We don't have your lists or your kits, and we can't read them. What we do have is the feedback people email us, and what Apple and Google show every developer (and Expo, for version 1.0.15 and earlier): totals, such as how many people installed an app, plus crash reports, tips and reviews.
+We don't have your lists or your kits, and we can't read them. What we do have is the feedback people email us, and what Apple and Google show every developer (and Expo): totals, such as how many people installed an app, plus crash reports, tips and reviews.
 
 A feedback email comes from your own mail app, so we get your address and whatever you wrote. It includes your app version, phone model, system version, language, and the time. If you're reporting a bug, it also includes a short technical log unless you turn that off. The app leaves what's in your lists out of that log, and you can read it before you send it.
 
