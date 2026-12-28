@@ -4,14 +4,12 @@
  * What someone did just before deleting a list (without a connection, perhaps)
  * still has to reach the others: a kit taken off it, say, or one that has to go
  * on under a new id. So its last state is kept here until a relay has it, also
- * when the app closes in between. Nothing is read for that list any more, and it
- * is on no screen.
+ * when the app closes in between. The list is on no screen any more. What arrives
+ * for it only decides what may still go out (lastCopy.ts), and isn't kept.
  *
  * This holds the list's key and a copy of what was on it, so it has an end:
- * KEEP_LEAVING_MS after the list was deleted it goes, sent or not. That is
- * shorter than deleted items are remembered (TOMBSTONE_HORIZON_MS in
- * data/list.ts), so a copy that arrives late brings none of them back.
- * PRIVACY.md says how long.
+ * KEEP_LEAVING_MS after the list was deleted it goes, sent or not. PRIVACY.md
+ * says how long.
  */
 
 import { getSyncMeta, setSyncMeta } from '../store/db';

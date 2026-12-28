@@ -193,3 +193,106 @@ test('a list left with many kits: one of them, changed later, is there once', as
   expect(names(ana).filter((n) => /tacos/i.test(n))).toEqual(['Best tacos']);
   expect(at(ana, 'Mine')).toEqual([]);
 });
+
+describe('sent days later', () => {
+  const buy = (p: Phone, ...items: string[]) =>
+    p.do(() => {
+      for (const n of items) p.L.setChecked(p.list('Home').id, p.item('Home', n).id, true);
+      p.L.clearChecked(p.list('Home').id);
+    });
+  async function two(...items: string[]) {
+    const w = new World();
+    const ana = await w.phone('ana');
+    const ben = await w.phone('ben');
+    const secret = share(ana, 'Home');
+    join(ben, secret);
+    for (const i of items) ana.do(() => ana.L.addItem(ana.list('Home').id, i, 'en', 'Other'));
+    await w.pass();
+    return { w, ana, ben, secret };
+  }
+  /** Ben opens the app now and then, for as long as a relay may keep a copy. */
+  async function weeks(w: World, ben: Phone) {
+    for (let d = 0; d < 24; d++) {
+      await w.pass(DAY);
+      await ben.restart();
+      await w.pass();
+    }
+  }
+
+  test.each([[2, 12, false], [2, 12, true], [25, 1, false], [16, 13, true]])(
+    'what the others bought stays gone (deleted %i days after the last contact, sent %i days later, restarted: %s)',
+    async (before, after, restarted) => {
+      const { w, ana, ben } = await two('Milk', 'Bread', 'Rice');
+      ana.offline();
+      await w.pass(DAY);
+      buy(ben, 'Milk', 'Bread');
+      await w.pass((before - 1) * DAY);
+      ana.do(() => {
+        // One of them she changes, not knowing that it has been bought.
+        ana.L.setQuantity(ana.list('Home').id, ana.item('Home', 'Bread').id, 3);
+        ana.L.setChecked(ana.list('Home').id, ana.item('Home', 'Rice').id, true);
+        ana.L.addItem(ana.list('Home').id, 'Eggs', 'en', 'Other');
+      });
+      leave(ana, 'Home');
+      await w.pass(after * DAY);
+      await ben.restart();
+      if (restarted) await ana.restart(true);
+      ana.back();
+      await w.pass();
+      expect(waiting(ana)).toBe('');
+      expect(ana.L.lists).toEqual([]);
+      expect(ben.items('Home')).toEqual(['Eggs x1', 'Rice x1 done']);
+      await weeks(w, ben);
+      expect(ben.items('Home')).toEqual(['Eggs x1', 'Rice x1 done']);
+    }
+  );
+
+  test('someone who joins from it weeks later gets no old items either', async () => {
+    const { w, ana, ben, secret } = await two('Milk', 'Rice');
+    ana.offline();
+    buy(ben, 'Milk');
+    await w.pass(10 * DAY);
+    leave(ana, 'Home');
+    await w.pass(10 * DAY);
+    ana.back();
+    await w.pass();
+    await weeks(w, ben);
+    const cam = await w.phone('cam');
+    join(cam, secret);
+    await w.pass();
+    expect(cam.items('Home')).toEqual(['Rice x1']);
+  });
+
+  test('connected for a moment only, before it is known what the others have: nothing old goes out', async () => {
+    const { w, ana, ben, secret } = await two('Milk');
+    ana.offline();
+    buy(ben, 'Milk');
+    await w.pass(20 * DAY);
+    await ben.restart();
+    ana.back();
+    leave(ana, 'Home');
+    await w.pass();
+    await weeks(w, ben);
+    expect(ben.items('Home')).toEqual([]);
+    const last = w.sent(ana.app.crypto, secret, 'ana').filter((m) => m.items).at(-1);
+    expect(last.items.filter((i: any) => i.name === 'Milk' && !i.deletedAt)).toEqual([]);
+  });
+
+  test('nobody else has been on the list: the copy from before stays as it was', async () => {
+    const w = new World();
+    const ana = await w.phone('ana');
+    const secret = share(ana, 'Home');
+    ana.do(() => ana.L.addItem(ana.list('Home').id, 'Milk', 'en', 'Other'));
+    await w.pass();
+    ana.offline();
+    leave(ana, 'Home');
+    await w.pass(DAY);
+    ana.back();
+    await w.pass();
+    expect(waiting(ana)).toBe('');
+    const ben = await w.phone('ben');
+    join(ben, secret);
+    await w.pass();
+    expect(ben.items('Home')).toEqual(['Milk x1']);
+  });
+});

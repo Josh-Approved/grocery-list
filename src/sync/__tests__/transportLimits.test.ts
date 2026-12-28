@@ -95,3 +95,49 @@ test('one relay repeating its refusal is not every relay refusing', () => {
   expect(onPublishResult.mock.calls).toEqual([[false, 'too big']]);
   expect(warn).toHaveBeenCalledTimes(1);
 });
+
+describe('having read what the relays kept', () => {
+  const onCaughtUp = jest.fn();
+  const done = (ws: FakeWebSocket) => ws.onmessage!({ data: JSON.stringify(['EOSE', JSON.parse(ws.sent[0])[1]]) });
+  beforeEach(() => {
+    tr.close();
+    FakeWebSocket.all = [];
+    tr = new DropBoxTransport(CHANNEL, onMessage, undefined, undefined, undefined, new Uint8Array(32).fill(3), onCaughtUp);
+    tr.start();
+    FakeWebSocket.all.forEach((ws) => ws.onopen?.());
+  });
+
+  test('is said once, when the last relay is done', () => {
+    const [first, ...rest] = FakeWebSocket.all;
+    first.onmessage!({ data: JSON.stringify(['EOSE', 'somebody else']) });
+    rest.forEach(done);
+    expect(onCaughtUp).not.toHaveBeenCalled();
+    done(first);
+    done(first);
+    jest.advanceTimersByTime(60_000);
+    expect(onCaughtUp).toHaveBeenCalledTimes(1);
+  });
+
+  test('a relay that is down or silent holds it up for a few seconds only, and without any it is never said', () => {
+    jest.advanceTimersByTime(60_000);
+    expect(onCaughtUp).not.toHaveBeenCalled();
+    done(FakeWebSocket.all[0]);
+    jest.advanceTimersByTime(4000);
+    expect(onCaughtUp).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(2000);
+    expect(onCaughtUp).toHaveBeenCalledTimes(1);
+  });
+
+  test('counts anew after the phone was offline', () => {
+    FakeWebSocket.all.forEach(done);
+    expect(onCaughtUp).toHaveBeenCalledTimes(1);
+    const before = FakeWebSocket.all;
+    FakeWebSocket.all = [];
+    before.forEach((ws) => ws.onclose?.());
+    jest.advanceTimersByTime(4000);
+    FakeWebSocket.all.forEach((ws) => ws.onopen?.());
+    expect(onCaughtUp).toHaveBeenCalledTimes(1);
+    FakeWebSocket.all.forEach(done);
+    expect(onCaughtUp).toHaveBeenCalledTimes(2);
+  });
+});

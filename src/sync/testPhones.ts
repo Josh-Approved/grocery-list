@@ -64,7 +64,9 @@ interface App {
   crypto: any;
   adds?: any;
 }
-interface Sub { p: Phone; author: string; channel: string; onMessage: any; onReconnect: any; onStatus: any }
+interface Sub { p: Phone; author: string; channel: string; onMessage: any; onReconnect: any; onStatus: any; onCaughtUp?: any }
+/** How old a copy a phone still asks for (STORED_WINDOW_S in transport.ts). */
+const WINDOW_MS = 21 * 24 * 3600 * 1000;
 
 export class World {
   phones: Phone[] = [];
@@ -152,8 +154,8 @@ export class Phone {
     // As App.tsx does: all at once.
     await Promise.all([this.L.hydrate(), this.K.hydrate(), this.app.adds?.loadKitAdds()]);
     this.subs.clear();
-    this.app.engine.__setTransportFactory((channel: string, onMessage: any, onReconnect: any, onStatus: any, _result: any, seed: Uint8Array) => {
-      const sub: Sub = { p: this, author: Buffer.from(seed).toString('hex'), channel, onMessage, onReconnect, onStatus };
+    this.app.engine.__setTransportFactory((channel: string, onMessage: any, onReconnect: any, onStatus: any, _result: any, seed: Uint8Array, onCaughtUp?: any) => {
+      const sub: Sub = { p: this, author: Buffer.from(seed).toString('hex'), channel, onMessage, onReconnect, onStatus, onCaughtUp };
       const send = (ct: string, slot: string | null, onAccepted?: () => void) => {
         if (!this.online || this.subs.get(channel) !== sub) return;
         this.w.wire.push({ from: this.name, channel, ct });
@@ -184,11 +186,13 @@ export class Phone {
       sub.onReconnect();
     });
     for (const m of [...this.w.box.values()]) {
-      if (m.channel === sub.channel && m.from !== sub.author) this.w.queue.push(() => this.do(() => sub.onMessage(m.ct, m.at, m.from)));
+      if (m.channel === sub.channel && m.from !== sub.author && m.at > t - WINDOW_MS) this.w.queue.push(() => this.do(() => sub.onMessage(m.ct, m.at, m.from)));
     }
+    this.w.queue.push(() => this.online && this.subs.get(sub.channel) === sub && this.do(() => sub.onCaughtUp?.()));
   }
   offline(): void {
     this.online = false;
+    for (const s of [...this.subs.values()]) this.do(() => s.onStatus(0));
   }
   back(): void {
     this.online = true;

@@ -82,6 +82,8 @@ const LIVE_WINDOW_S = 120;
  *  characters by their own published limits, read 2026-12-23; the rest stop at
  *  131,072 or 524,288), so nothing a phone managed to send is ever refused. */
 export const MAX_FRAME_CHARS = 1024 * 1024;
+/** Once one relay has handed out all it has, how long the others get for it. */
+const CATCH_UP_MS = 5000;
 /** Event ids are remembered to spot repeats; a real one is 64 characters. */
 const MAX_ID_CHARS = 128;
 
@@ -138,6 +140,10 @@ export class DropBoxTransport {
   private priv: Uint8Array;
   private pub: string;
   private subId: string;
+  /** The relays that may still hand out copies from before this connection, or
+   *  null once that is done. */
+  private catchingUp: Set<WebSocket> | null = new Set();
+  private catchUpTimer: ReturnType<typeof setTimeout> | null = null;
 
   /**
    * @param onMessage  delivers each peer ciphertext (already deduped; never
@@ -158,6 +164,8 @@ export class DropBoxTransport {
    * @param authorSeed  32 bytes that make this device's signing key stable
    *   across runs (so its stored slot is replaced, not accumulated). Omitted →
    *   a throwaway key per run: fine for live-only use, wrong for deposits.
+   * @param onCaughtUp  fires once per connection, after the copies the relays
+   *   were keeping have all been passed to `onMessage`.
    */
   constructor(
     private channel: string,
@@ -165,7 +173,8 @@ export class DropBoxTransport {
     private onConnect?: () => void,
     private onStatus?: (openRelays: number) => void,
     private onPublishResult?: (delivered: boolean, reason: string) => void,
-    authorSeed?: Uint8Array
+    authorSeed?: Uint8Array,
+    private onCaughtUp?: () => void
   ) {
     this.priv = sha256(authorSeed ?? nacl.randomBytes(32));
     this.pub = bytesToHex(schnorr.getPublicKey(this.priv));
@@ -194,12 +203,14 @@ export class DropBoxTransport {
       return;
     }
     this.sockets.push(ws);
+    this.catchingUp?.add(ws);
     ws.onopen = () => this.contained(() => this.onOpen(ws));
     ws.onmessage = (e) => this.contained(() => this.onWire(e.data, ws));
     ws.onclose = () => {
       this.sockets = this.sockets.filter((s) => s !== ws);
       if (!this.closed) setTimeout(() => this.connect(url), 4000);
       const had = this.openSockets.delete(ws);
+      if (had && this.openSockets.size === 0) this.startCatchUp();
       if (had) this.contained(() => this.onStatus?.(this.openSockets.size));
     };
     ws.onerror = () => {
@@ -209,6 +220,30 @@ export class DropBoxTransport {
         /* already closing */
       }
     };
+  }
+
+  /** Offline: whatever comes next may bring copies that are new to this phone. */
+  private startCatchUp(): void {
+    if (this.catchUpTimer) clearTimeout(this.catchUpTimer);
+    this.catchUpTimer = null;
+    this.catchingUp = new Set(this.sockets);
+  }
+
+  /** This relay has no more to hand out. The others may have a copy that it
+   *  lacks, so they get a little longer, but one that is down can't hold it up. */
+  private hasCaughtUp(ws: WebSocket): void {
+    if (!this.catchingUp || this.closed) return;
+    this.catchingUp.delete(ws);
+    if (this.catchingUp.size === 0 && this.sockets.length === RELAYS.length) return this.endCatchUp();
+    this.catchUpTimer ??= setTimeout(() => this.contained(() => this.endCatchUp()), CATCH_UP_MS);
+  }
+
+  private endCatchUp(): void {
+    if (!this.catchingUp || this.closed) return;
+    if (this.catchUpTimer) clearTimeout(this.catchUpTimer);
+    this.catchUpTimer = null;
+    this.catchingUp = null;
+    this.onCaughtUp?.();
   }
 
   private onOpen(ws: WebSocket): void {
@@ -266,6 +301,7 @@ export class DropBoxTransport {
       }
       return;
     }
+    if (msg[0] === 'EOSE' && msg[1] === this.subId) return this.hasCaughtUp(ws);
     if (msg[0] !== 'EVENT') return;
     const ev = readEvent(msg[2]);
     if (!ev) return;
@@ -344,6 +380,7 @@ export class DropBoxTransport {
 
   close(): void {
     this.closed = true;
+    if (this.catchUpTimer) clearTimeout(this.catchUpTimer);
     for (const ws of this.sockets) {
       try {
         ws.close();

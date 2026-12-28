@@ -53,6 +53,7 @@ import type { GroceryList } from '../data/list';
 import { authorSeed, channelId, seal, open } from './crypto';
 import { logEvent, logWarn } from '../feedback/log';
 import { DropBoxTransport } from './transport';
+import { lastCopy } from './lastCopy';
 import { isDue, loadLeaving, saveLeaving, type Leaving } from './leaving';
 import { forgetPhones, KITS_VERSION, loadPhones, noteHeard } from './phones';
 import { receivedKits, receivedList } from './validate';
@@ -92,7 +93,8 @@ type TransportFactory = (
   onReconnect: () => void,
   onStatus: (openRelays: number) => void,
   onPublishResult?: (delivered: boolean, reason: string) => void,
-  seed?: Uint8Array
+  seed?: Uint8Array,
+  onCaughtUp?: () => void
 ) => EngineTransport;
 
 let makeTransport: TransportFactory = (
@@ -101,9 +103,10 @@ let makeTransport: TransportFactory = (
   onReconnect,
   onStatus,
   onPublishResult,
-  seed
+  seed,
+  onCaughtUp
 ) =>
-  new DropBoxTransport(channel, onMessage, onReconnect, onStatus, onPublishResult, seed);
+  new DropBoxTransport(channel, onMessage, onReconnect, onStatus, onPublishResult, seed, onCaughtUp);
 
 /** TEST-ONLY seam: swap the transport factory (e.g. for a recording fake) and
  *  get back a restore fn. Production never calls this — the default factory
@@ -123,6 +126,9 @@ interface Channel {
   lastKits: string;
   timer: ReturnType<typeof setTimeout> | null;
   lastHelloAt: number;
+  /** Everything the relays had for this list has been read since this phone was
+   *  last offline. */
+  caughtUp: boolean;
 }
 
 const channels = new Map<string, Channel>();
@@ -182,16 +188,18 @@ function ensureChannel(secret: string, deviceSalt: string): Channel {
 }
 
 function openChannel(secret: string, deviceSalt: string): Channel {
-  // Once the list has been deleted here nothing is read or shown any more: this
+  // Once the list has been deleted here nothing is kept or shown any more: this
   // connection only waits for its last state to go out (leave).
   const isOpen = () => channels.get(secret)?.transport === transport;
   const transport = makeTransport(
     channelId(secret),
     (ct, at, from) => {
       if (isOpen()) contained('reading a message', () => receive(secret, ct, at, from));
+      else contained('reading a message', () => hearWhileLeaving(secret, ct));
     },
     () => (isOpen() ? onReconnect(secret) : contained('sending the last of a list', () => sendLast(secret))),
     (openRelays) => {
+      if (openRelays === 0) isBehind(secret);
       if (!isOpen()) return;
       logEvent('sync', openRelays > 0 ? 'connected' : 'offline', {
         ch: chTag(secret),
@@ -212,10 +220,11 @@ function openChannel(secret: string, deviceSalt: string): Channel {
       }
       markDelivered(secret, delivered);
     },
-    authorSeed(secret, deviceSalt)
+    authorSeed(secret, deviceSalt),
+    () => contained('sending the last of a list', () => hasCaughtUp(secret))
   );
   // Stryker disable next-line StringLiteral: equivalent mutant, lastSent exists only to be compared against a serialized list payload, which can never equal the sentinel
-  return { transport, lastSent: '', lastKits: '', timer: null, lastHelloAt: 0 };
+  return { transport, lastSent: '', lastKits: '', timer: null, lastHelloAt: 0, caughtUp: false };
 }
 
 /** Handle one decrypted peer message: a hello (→ re-publish our state) or a
@@ -404,7 +413,19 @@ export function resyncNow(secret: string): void {
 }
 
 // --- Lists that were deleted here (leaving.ts) --------------------------------
-const leavings = new Map<string, { record: Leaving; transport: EngineTransport }>();
+interface LastSeen {
+  record: Leaving;
+  transport: EngineTransport;
+  /** What the others' phones have for this list, as far as has been heard since
+   *  this phone was last offline. Only to send the right thing: none of it is
+   *  shown or saved. */
+  theirs: GroceryList[];
+  /** The list may go out as it is in the record: it had everything in it that
+   *  the relays had. */
+  current: boolean;
+  caughtUp: boolean;
+}
+const leavings = new Map<string, LastSeen>();
 /** What was kept from before isn't known until it has been read. */
 let leavingsRead = false;
 
@@ -413,7 +434,7 @@ function saveLeavings(): void {
 }
 
 /** A list was deleted on this phone: send how it was, and go. */
-function leave(secret: string, list: GroceryList, transport: EngineTransport): void {
+function leave(secret: string, list: GroceryList, { transport, caughtUp }: Channel): void {
   const record: Leaving = {
     secret,
     listId: list.id,
@@ -421,9 +442,62 @@ function leave(secret: string, list: GroceryList, transport: EngineTransport): v
     kits: kitsPayload(list.id),
     at: Date.now(),
   };
-  leavings.set(secret, { record, transport });
+  if (caughtUp) {
+    leavings.set(secret, { record, transport, theirs: [], current: true, caughtUp });
+    sendLast(secret);
+  } else {
+    // Ask for everything again: what was read already is in the list, and it has
+    // to be known what the others have.
+    contained('closing a channel', () => transport.close());
+    waitToSend(record);
+  }
   saveLeavings();
-  sendLast(secret);
+}
+
+function waitToSend(record: Leaving): void {
+  const { transport } = openChannel(record.secret, record.listId);
+  leavings.set(record.secret, { record, transport, theirs: [], current: false, caughtUp: false });
+  transport.start();
+}
+
+/** Offline. By the next connection the others may have done something else. */
+function isBehind(secret: string): void {
+  const at = channels.get(secret);
+  if (at) at.caughtUp = false;
+  const leaving = leavings.get(secret);
+  if (leaving) Object.assign(leaving, { theirs: [], current: false, caughtUp: false });
+}
+
+function hasCaughtUp(secret: string): void {
+  const at = channels.get(secret) ?? leavings.get(secret);
+  if (at) at.caughtUp = true;
+  if (leavings.has(secret)) sendLast(secret);
+}
+
+/** Another phone's copy of a list that was deleted here. */
+function hearWhileLeaving(secret: string, ct: string): void {
+  const leaving = leavings.get(secret);
+  const json = leaving && leaving.record.list !== null ? open(secret, ct) : null;
+  const list = json ? receivedList(JSON.parse(json)) : null;
+  if (list?.shareIdentity?.secret === secret) leaving!.theirs.push(list);
+}
+
+/** The list as it should go out now, or null when it has to wait: until it is
+ *  known what the others have, it could bring back what they have cleared. */
+function lastList({ record, theirs, current, caughtUp }: LastSeen): string | null {
+  if (record.list === null || current) return record.list;
+  if (!caughtUp) return null;
+  const ours = receivedList(JSON.parse(record.list));
+  const last = ours && lastCopy(ours, theirs, Date.now());
+  // There is nobody to send it to.
+  if (!last) sent(record, 'list');
+  return last && JSON.stringify(last);
+}
+
+function sent(record: Leaving, slot: 'kits' | 'list'): void {
+  record[slot] = null;
+  if (isDue(record, Date.now())) saveLeavings();
+  else forgetLeaving(record.secret);
 }
 
 /** Send what a relay hasn't taken yet: right away, and on every connection. */
@@ -435,15 +509,12 @@ function sendLast(secret: string): void {
   // The kits first: when only one of the two gets through, nobody is left
   // without a kit that this phone had protected for them.
   for (const slot of ['kits', 'list'] as const) {
-    const text = record[slot];
+    const text = slot === 'kits' ? record.kits : lastList(leaving);
     if (text === null) continue;
     const ct = seal(secret, text);
     transport.publish(ct);
     transport.publishStored(ct, slot, () => {
-      if (leavings.get(secret) !== leaving) return;
-      record[slot] = null;
-      if (isDue(record, Date.now())) saveLeavings();
-      else forgetLeaving(secret);
+      if (leavings.get(secret) === leaving) sent(record, slot);
     });
   }
 }
@@ -477,11 +548,7 @@ async function resumeLeaving(): Promise<void> {
       contained('taking back a list', () => takeBack(record));
       continue;
     }
-    contained('sending the last of a list', () => {
-      const { transport } = openChannel(secret, record.listId);
-      leavings.set(secret, { record, transport });
-      transport.start();
-    });
+    contained('sending the last of a list', () => waitToSend(record));
   }
   if (saved.length > 0 || leavings.size > 0) saveLeavings();
 }
@@ -515,7 +582,7 @@ function reconcile(lists: GroceryList[], before: GroceryList[] = []): void {
       channels.delete(secret);
       const gone = before.find((l) => sharedSecret(l) === secret);
       if (gone && !lists.some((l) => l.id === gone.id)) {
-        contained('sending the last of a list', () => leave(secret, gone, ch.transport));
+        contained('sending the last of a list', () => leave(secret, gone, ch));
       } else contained('closing a channel', () => ch.transport.close());
       dropStatus(secret);
       forgetPhones(channelId(secret));
