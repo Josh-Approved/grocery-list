@@ -97,8 +97,8 @@ describe('lists.addKitItems — selecting a kit onto a list', () => {
 
     expect(added).toHaveLength(0);
     expect(revived).toHaveLength(1);
-    expect(revived[0].checked).toBe(true); // pre-change snapshot for Undo
-    expect(revived[0].quantity).toBe(3);
+    expect(revived[0].before.checked).toBe(true); // pre-change snapshot for Undo
+    expect(revived[0].before.quantity).toBe(3);
 
     const after = liveItems(listId)[0];
     expect(after.checked).toBe(false);

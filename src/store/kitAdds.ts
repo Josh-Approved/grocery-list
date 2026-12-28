@@ -84,7 +84,7 @@ export function addKitToList(listId: string, key: string): KitAdded {
     name: kit.name,
     allNames: [...new Set(visibleKits(kits).map((k) => k.name))],
   });
-  const ids = [...done.added, ...done.revived, ...done.raised.map((r) => r.after)].map((it) => it.id);
+  const ids = [...done.added, ...[...done.revived, ...done.raised].map((r) => r.after)].map((it) => it.id);
   const before = own(own(useKitAddsStore.getState().adds, listId), kitKey);
   if (ids.length > 0) remember(listId, kitKey, [...new Set([...(before ?? []), ...ids])]);
   return {

@@ -102,10 +102,27 @@ export interface KitSource {
   allNames: string[];
 }
 
+/** Nobody has changed anything about it that shows. */
+const looksLike = (it: GroceryItem, then: GroceryItem) =>
+  it.name === then.name &&
+  it.quantity === then.quantity &&
+  (it.note ?? '') === (then.note ?? '') &&
+  it.category === then.category &&
+  it.checked === then.checked;
+
+/** An item as it was `then`, for Undo. Its checked state counts from now as well,
+ *  so that this wins the merge on every device. */
+const putBack = (it: GroceryItem, then: GroceryItem, at: number): GroceryItem => ({
+  ...((it.note ?? '') === (then.note ?? '') ? datedNote(then) : withNote(then, then.note, at)),
+  deletedAt: undefined,
+  updatedAt: at,
+  checkedUpdatedAt: at,
+});
+
 export interface KitItemsAdded {
   added: GroceryItem[];
-  /** Crossed-off items that came back, as they were before. */
-  revived: GroceryItem[];
+  /** Crossed-off items that came back, before and after. */
+  revived: { before: GroceryItem; after: GroceryItem }[];
   /** Items that were already wanted, before and after. One the kit changed
    *  nothing about (99 is the most) isn't among them. */
   raised: { before: GroceryItem; after: GroceryItem }[];
@@ -177,8 +194,8 @@ interface ListsState {
    *  what you bought" primitive — invoked from ambient Clear affordances, not a
    *  moment-in-time "finish shop" gate (that ceremony was removed 2026-07-15). */
   clearChecked: (listId: string) => GroceryItem[];
-  /** Undo primitive: write the given item snapshots back verbatim (clears a
-   *  tombstone, restores checked state). Used by delete + clear-checked undo. */
+  /** Undo for delete and clear-checked: bring these back, given as they were. Ones
+   *  that somebody has brought back already stay as they are. */
   restoreItems: (listId: string, items: GroceryItem[]) => void;
 
   /** Mint (or return the existing) share secret for a list. Sharing is
@@ -469,15 +486,16 @@ export const useListsStore = create<ListsState>()((set, get, api) => {
         const number = clampQty(here.checked ? quantity : here.quantity + quantity);
         const noted = note === here.note ? datedNote(here) : withNote(here, note, at);
         if (here.checked) {
-          done.revived.push({ ...here });
-          changed.set(here.id, {
+          const after: GroceryItem = {
             ...noted,
             quantity: number,
             checked: false,
             checkedAt: undefined,
             checkedUpdatedAt: at,
             updatedAt: at,
-          });
+          };
+          done.revived.push({ before: { ...here }, after });
+          changed.set(here.id, after);
         } else if (number !== here.quantity || note !== here.note) {
           const after = { ...noted, quantity: number, updatedAt: at };
           done.raised.push({ before: { ...here }, after });
@@ -494,14 +512,21 @@ export const useListsStore = create<ListsState>()((set, get, api) => {
     },
 
     undoKitItems: (listId, { added, revived, raised }) => {
-      get().removeItems(listId, added.map((it) => it.id));
-      get().restoreItems(listId, revived);
-      if (raised.length === 0) return;
+      const now = new Map(get().lists.find((l) => l.id === listId)?.items.map((it) => [it.id, it]));
+      const isUntouched = (then: GroceryItem) => {
+        const it = now.get(then.id);
+        return it !== undefined && it.deletedAt == null && looksLike(it, then);
+      };
+      get().removeItems(listId, added.filter(isUntouched).map((it) => it.id));
+      const crossedOff = new Map(revived.filter((r) => isUntouched(r.after)).map((r) => [r.after.id, r.before]));
+      if (raised.length === 0 && crossedOff.size === 0) return;
       const byId = new Map(raised.map((r) => [r.after.id, r]));
       const at = clockNow();
       mutate(listId, (l) => ({
         ...l,
         items: l.items.map((it) => {
+          const before = crossedOff.get(it.id);
+          if (before) return putBack(it, before, at);
           const r = byId.get(it.id);
           if (!r || it.deletedAt != null) return it;
           const number = it.quantity === r.after.quantity;
@@ -682,20 +707,15 @@ export const useListsStore = create<ListsState>()((set, get, api) => {
       if (items.length === 0) return;
       const byId = new Map(items.map((it) => [it.id, it]));
       const at = clockNow();
-      // An undo deliberately reinstates the snapshot's checked state too, so
-      // both clocks stamp — the restore must win the merge on every device.
-      const restored = (it: GroceryItem, then: GroceryItem): GroceryItem => ({
-        ...((it.note ?? '') === (then.note ?? '')
-          ? datedNote(then)
-          : withNote(then, then.note, at)),
-        deletedAt: undefined,
-        updatedAt: at,
-        checkedUpdatedAt: at,
-      });
-      mutate(listId, (l) => ({
-        ...l,
-        items: l.items.map((it) => (byId.has(it.id) ? restored(it, byId.get(it.id)!) : it)),
-      }));
+      // Only the deletion is undone. One that somebody else has brought back
+      // already is as they want it, and a deleted one still has what was changed
+      // in it at the same time. (Unless it came from a phone that left that out.)
+      const restored = (it: GroceryItem): GroceryItem => {
+        const then = byId.get(it.id);
+        if (!then || it.deletedAt == null) return it;
+        return putBack(it, it.name ? it : then, at);
+      };
+      mutate(listId, (l) => ({ ...l, items: l.items.map(restored) }));
     },
 
     shareList: (listId) => {
