@@ -37,7 +37,7 @@ async function households(mix: Options['mix']): Promise<Outcome & { runs: number
       `\n${mix}: ${all.runs} households, ${all.updates} updates, ${all.killed} apps killed, ${all.undone} undone, ${all.imported} imports, ${all.messages} messages\n` +
         `  checked: ${all.kitsChecked} kit places, ${all.mineChecked} just-you kits, ${all.fieldsChecked} names, items and notes, ${all.compared} lists between phones\n` +
         `  lost ${all.lost.length}, changed ${all.changed.length}, crossed ${all.crossed.length}, just-you sent ${all.justYou.length}, came back ${all.cameBack.length} of ${all.deletionsChecked}, disagree ${all.disagree.length}\n` +
-        `  because of phones on 1.0.15, and not to be prevented here: ${all.lostToOld} times a kit was lost from a list by a deletion on another, ${all.noteBack} times a cleared note came back, ${all.leftBehind} changes stayed behind in a deleted kit, ${all.passedOn} kits passed on\n` +
+        `  because of phones on 1.0.15, and not to be prevented here: ${all.lostToOld} times a kit was lost from a list by a deletion on another, ${all.noteBack} times an older note came back, ${all.leftBehind} changes stayed behind in a deleted kit, ${all.passedOn} kits passed on\n` +
         `  known limit: ${all.twice} times a kit shows twice after two people changed it at once\n` +
         (['lost', 'changed', 'crossed', 'justYou', 'cameBack', 'disagree'] as const).flatMap((k) => all[k].slice(0, 12).map((x) => `  ${k}: ${x}\n`)).join('')
     );

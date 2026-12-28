@@ -673,6 +673,9 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     else if (what < 0.48 && item) {
       change(p, key, () => K.deleteKitItem(key, item.id));
       p.undo = () => {
+        // On 1.0.15 this dates the deletion of a kit later, if somebody deleted
+        // the kit meanwhile, and their own Undo then does nothing.
+        if (p.app.old && p.app.kits.getState().getKit(key)?.deletedAt != null) secretsOf(p).forEach((s) => removed.add(`${mark} ${s}`));
         change(p, key, () => p.app.kits.getState().restoreKitItems(key, [item]));
         const back = p.app.kits.getState().getKit(key)?.items.find((it) => it.id === item.id);
         if (back && back.deletedAt != null) out.lost.push(`${p.name} undid deleting an item of ${mark}, and it isn't back`);
@@ -713,10 +716,7 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     else if (!sameContents(moved, kit)) out.changed.push(`${p.name} moved ${mark} and it was different`);
     // The same kit was there already: then nothing new was put there.
     else if (!before.some((k) => k.deletedAt == null && markOf(k) === mark && spotsOf(p, k).includes(secret))) putAt(moved, [secret]);
-    else {
-      allow(mark ?? '', secret);
-      ledger.put(mark ?? '', moved, secret);
-    }
+    else ledger.put(mark ?? '', moved, secret);
   }
 
   /** Bring back the kits from a file, some of which may still be here. */
@@ -917,6 +917,9 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
 
   function checkContents(p: Phone, spot: string): void {
     const kits = new Map<string, Kit[]>();
+    // A phone on 1.0.15 keeps an item as a whole, note included. When everybody else
+    // has left the list, nobody puts a later note right.
+    const onlyOld = phones.filter((one) => secretsOf(one).includes(spot)).every((one) => one.app.old);
     for (const k of kitsOf(p).filter((one) => spotsOf(p, one).includes(spot))) {
       const mark = markOf(k);
       if (mark) kits.set(mark, [...(kits.get(mark) ?? []), k]);
@@ -928,7 +931,9 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
       out.noteBack += found.noteBack;
       out.leftBehind += found.leftBehind;
       if (found.twice) out.twice++;
-      out.changed.push(...found.wrong.map((w) => `${mark} on ${secrets.includes(spot) ? `list ${secrets.indexOf(spot)} on ${p.name}` : p.name}: ${w}`));
+      const notes = onlyOld ? found.wrong.filter((w) => w.includes(' note is ')) : [];
+      out.noteBack += notes.length;
+      out.changed.push(...found.wrong.filter((w) => !notes.includes(w)).map((w) => `${mark} on ${secrets.includes(spot) ? `list ${secrets.indexOf(spot)} on ${p.name}` : p.name}: ${w}`));
     }
   }
 
