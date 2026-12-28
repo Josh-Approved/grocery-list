@@ -66,7 +66,12 @@ export function withNote<T extends NotedRecord>(r: T, note: string | undefined, 
  * each other without end.
  */
 export function mergeNote<T extends NotedRecord>(win: T, lose: T): T {
-  if (win.deletedAt != null || (win.note ?? '') === (lose.note ?? '')) return win;
+  if (win.deletedAt != null) return win;
+  if ((win.note ?? '') === (lose.note ?? '')) {
+    // Remember that a note was cleared, or one from before that would come back.
+    const isCleared = !win.note && win.noteAt === undefined && isStamped(lose);
+    return isCleared ? withNote(win, undefined, noteDate(lose)) : win;
+  }
   // Its date is then that of the deletion, which says nothing about the note.
   if (lose.deletedAt != null && !isStamped(lose)) return win;
   // Neither phone keeps dates for notes: the item's own date decides, as before.
