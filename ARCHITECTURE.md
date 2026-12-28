@@ -124,7 +124,11 @@ just-you kit. It is this phone's own note and is never sent.
 - When a list leaves the phone, its kits stay as just-you kits, except one that is
   also on another of this person's lists. Its connection stays open, unseen, until
   a relay has its last state (`sync/leaving.ts`). That survives a restart and ends
-  after 14 days. Nothing that arrives on it is read.
+  after 14 days. Nothing that arrives on it is shown or saved.
+- If that last state can only go out later, it is merged first with what the relays
+  have from the others (`sync/lastCopy.ts`). An item that isn't in theirs goes out
+  only if it is too new for its deletion to have been forgotten. With no copy from
+  anyone, no list is sent.
 
 **Phones on 1.0.4 to 1.0.15** have one collection and send all of it on every
 channel. They still sync with later versions, and three things follow:
@@ -143,13 +147,17 @@ each under the same id.
 
 - The new table (`placed_kits`) and columns are made in a step that may fail. On a
   full phone everything shows from the old table, changes wait in memory, and the
-  next change or launch tries again.
+  next change or launch tries again. A list shared or joined meanwhile is saved with
+  a mark (`noKits`), so that the next launch doesn't put the kits on it.
 - Where the kits go is saved before any of them moves, and every try uses that.
   No write is left open across an `await`: each is one statement that can be
   repeated.
 - The old table (`kits`) is only read. Every launch compares it with marks of what
   was taken over, so going back to an older version and updating again brings
   along what was made there. It goes after 90 days in which it held nothing new.
+- That table doesn't say who deleted a kit, or on which list. So a deletion in it
+  counts only for the one shared list there is, and never for a just-you kit.
+  Otherwise the kit stays.
 
 **The same shared list twice** on one phone becomes one entry at launch
 (`store/oneEntry.ts`).
@@ -161,14 +169,23 @@ each under the same id.
   one it became.
 - When two people each delete the same kit from a different list before their
   phones have heard from each other, it can stay on both.
-- When somebody changes a kit while it is getting a new id elsewhere, the list can
-  have it twice, as two separate kits.
+- When somebody changes a kit while it is getting a new id elsewhere, phones that
+  know the new id join the two (`followNewIds` in `sync/mergeKits.ts`). A phone on
+  1.0.15 in between leaves that id out, and then the list can have the kit twice.
 - A note cleared on 1.0.15 can come back if a later version changed the same item
   meanwhile. That phone doesn't say when a note was cleared, and guessing could
   drop a note somebody wrote.
 - A 1.0.15 phone on two lists takes a deletion along from one to the other. If that
   kit had just been given a new id, that phone leaves the new id out, and a change
   made to the kit in the same moment can stay behind with the deleted one.
+- When a list is deleted, a kit that is also on another list of this person is one
+  kit from then on. Somebody who deletes it there deletes it for them too.
+- After going back to 1.0.15, a phone sends every kit in its old table to every
+  shared list again, also ones that are just-you kits here. After updating again, a
+  kit that was deleted there can be back, and what was changed in one there counts
+  for each of its copies.
+- A list that goes out after it was deleted here can't take into account what
+  somebody cleared but hasn't been able to send.
 - Deleted kits are kept for good, on the phone and in what is sent.
 
 ### Notes
