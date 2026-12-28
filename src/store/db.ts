@@ -265,22 +265,50 @@ export async function loadAllLists(): Promise<unknown[]> {
   const rows = await db.getAllAsync<ListRow>(
     'SELECT * FROM lists ORDER BY MAX(updatedAt, createdAt) DESC'
   );
-  return rows.map(rowToList);
+  return rows.map((row) => {
+    const { shareIdentity, isEarly } = readShare(row.shareIdentity);
+    if (isEarly) sharedEarly.add(row.id);
+    return rowToList({ ...row, shareIdentity });
+  });
+}
+
+/**
+ * Lists that were shared while the kits still had to be moved, and where they go
+ * couldn't be saved either. The next launch works that out again, and would put
+ * the kits on these lists too. So they are saved with a mark (`noKits`, in the
+ * shareIdentity column, as a full phone may not have been able to add another
+ * one) until the kits are in their places.
+ */
+const sharedEarly = new Set<string>();
+
+function readShare(text: string | null): { shareIdentity: string | null; isEarly: boolean } {
+  const share = text?.includes('noKits') ? readJson(text) : null;
+  if (share === null || typeof share !== 'object' || !('noKits' in share)) return { shareIdentity: text, isEarly: false };
+  const { noKits, ...rest } = share;
+  return { shareIdentity: JSON.stringify(rest), isEarly: noKits === true };
+}
+
+/** The kits are in their places: these are lists like any other now. */
+async function unmarkEarly(db: SQLite.SQLiteDatabase): Promise<void> {
+  for (const id of [...sharedEarly]) {
+    const [row] = await db.getAllAsync<ListRow>('SELECT * FROM lists WHERE id = ?', [id]);
+    const { shareIdentity, isEarly } = readShare(row?.shareIdentity ?? null);
+    if (isEarly) await db.runAsync('UPDATE lists SET shareIdentity = ? WHERE id = ?', [shareIdentity, id]);
+    sharedEarly.delete(id);
+  }
 }
 
 export async function saveList(list: GroceryList): Promise<void> {
   const db = await writable();
-  // A list shared while the kits still have to be moved, and where they go
-  // couldn't be saved either: were its key saved now, the next launch would put
-  // the kits on it. The key is saved with the list once there is space again.
-  const early = pending !== null && !pending.remembered && !pending.shared.includes(list.id);
+  if (list.shareIdentity && pending && !pending.remembered && !pending.shared.includes(list.id)) sharedEarly.add(list.id);
+  const share = list.shareIdentity && { ...list.shareIdentity, ...(sharedEarly.has(list.id) ? { noKits: true } : {}) };
   const values: [string, string | number | null][] = [
     ['id', list.id],
     ['name', list.name],
     ['nameUpdatedAt', list.nameUpdatedAt],
     ['items', JSON.stringify(list.items)],
     ['categoryOrder', JSON.stringify(list.categoryOrder)],
-    ['shareIdentity', list.shareIdentity && !early ? JSON.stringify(list.shareIdentity) : null],
+    ['shareIdentity', share ? JSON.stringify(share) : null],
     ['createdAt', list.createdAt],
     ['updatedAt', list.updatedAt],
     ['extra', extraOf(list, LIST_COLUMNS)],
@@ -291,13 +319,10 @@ export async function saveList(list: GroceryList): Promise<void> {
      VALUES (${known.map(() => '?').join(', ')})`,
     known.map(([, value]) => value)
   );
-  if (early && list.shareIdentity) unsavedLists.set(list.id, list);
-  else unsavedLists.delete(list.id);
 }
 
 export async function deleteListFromDb(id: string): Promise<void> {
   const db = await writable();
-  unsavedLists.delete(id);
   await db.runAsync('DELETE FROM lists WHERE id = ?', [id]);
 }
 
@@ -364,7 +389,6 @@ async function putRows(db: SQLite.SQLiteDatabase, rows: KitRow[]): Promise<void>
 let pending: { shared: string[]; remembered: boolean } | null = null;
 /** Changes that have to wait for that, latest version of each. */
 const unsavedKits = new Map<string, Kit>();
-const unsavedLists = new Map<string, GroceryList>();
 let finishing: Promise<void> | null = null;
 
 async function readKitRows(db: SQLite.SQLiteDatabase): Promise<KitRow[]> {
@@ -422,7 +446,7 @@ function oneAtATime(step: () => Promise<void>): Promise<void> {
 async function writable(): Promise<SQLite.SQLiteDatabase> {
   const db = await getDb();
   if (finishing) await finishing;
-  else if (pending || unsavedKits.size > 0 || unsavedLists.size > 0) {
+  else if (pending || unsavedKits.size > 0) {
     // When it fails, the next change or the next launch tries again.
     await oneAtATime(() => finishUpgrade(db)).catch(() => {});
   }
@@ -436,11 +460,7 @@ async function finishUpgrade(db: SQLite.SQLiteDatabase): Promise<void> {
     await putKitRows(db)([kitToRow(kit)]);
     if (unsavedKits.get(key) === kit) unsavedKits.delete(key);
   }
-  for (const [id, list] of [...unsavedLists]) {
-    // The rest of it is saved already.
-    await db.runAsync('UPDATE lists SET shareIdentity = ? WHERE id = ?', [JSON.stringify(list.shareIdentity), id]);
-    if (unsavedLists.get(id) === list) unsavedLists.delete(id);
-  }
+  await unmarkEarly(db);
 }
 
 /** Every saved kit, unchecked (see rowToKit). `sharedLists` are the local ids of
@@ -450,7 +470,8 @@ export async function loadAllKits(sharedLists: string[]): Promise<unknown[]> {
   let rows: KitRow[] = [];
   await oneAtATime(async () => {
     pending = null;
-    rows = await upgradeKits(db, sharedLists);
+    rows = await upgradeKits(db, sharedLists.filter((id) => !sharedEarly.has(id)));
+    if (!pending) await unmarkEarly(db).catch(() => {}); // again next launch
   });
   return rows.map(rowToKit);
 }

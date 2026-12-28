@@ -147,6 +147,44 @@ describe('no space left on the phone', () => {
     expect(ana.list('Party').shareIdentity.secret).toBe(secret);
     expect(ana.shown()).toEqual(['me: Private']);
   });
+
+  test.each([['none', []], ['one', ['Home']]])('a list joined meanwhile stays shared, however often the app starts (%s before)', async (_n, before) => {
+    const w = new World();
+    const ana = await w.phone('ana', { old: true });
+    for (const name of before) share(ana, name);
+    kitOn(ana, 'Private');
+    const ben = await w.phone('ben');
+    const beach = share(ben, 'Beach');
+    const add = (name: string) => ben.do(() => ben.L.addItem(ben.list('Beach').id, name, 'en', 'Other'));
+    add('Towel');
+    await w.pass();
+    await ana.close();
+    ana.disk.failOn = /kitsMoving|INTO sync_meta|placed_kits/;
+    ana.old = false;
+    await ana.open();
+    join(ana, beach);
+    await w.pass();
+    const shown = ana.shown();
+    for (const name of ['Ball', 'Kite']) {
+      await ana.restart(true);
+      await w.pass();
+      add(name);
+      await w.pass();
+      expect(ana.items('Beach')).toContain(`${name} x1`);
+      ana.do(() => ana.L.addItem(ana.list('Beach').id, `Her ${name}`, 'en', 'Other'));
+      await w.pass();
+      expect(ben.items('Beach')).toContain(`Her ${name} x1`);
+    }
+    ana.disk.failOn = null;
+    await ana.restart(true);
+    await w.pass();
+    expect(ana.items('Beach')).toHaveLength(5);
+    expect(ana.shown()).toEqual(shown);
+    expect(ben.liveKits()).toEqual([]);
+    expect(ana.disk.rows('SELECT shareIdentity FROM lists').map((r) => Object.keys(JSON.parse(String(r.shareIdentity))))).toEqual(
+      [...before, 'Beach'].map(() => ['secret', 'createdAt'])
+    );
+  });
 });
 
 describe('back to 1.0.15 and forward again', () => {
