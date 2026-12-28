@@ -33,6 +33,8 @@ interface Change extends Shown {
   seen: Set<string>;
   in: Set<string>;
   replacedBy: Change[];
+  /** Made on this version by somebody who is on 1.0.15 now. */
+  behind: boolean;
 }
 
 const GONE = 'deleted';
@@ -87,8 +89,16 @@ export interface Ledger {
   /** And undid it: everything counts again. */
   putBack(place: string, id: string, by: string): void;
   wentOut(by: string, list: string): void;
+  /** They put 1.0.15 back. It doesn't know what they changed on this version, and
+   *  doesn't send it: that goes out again after updating, unless they leave the list
+   *  before. */
+  staysBehind(by: string): void;
   /** An old phone left a list: what it hadn't sent there never arrives. */
   leftUnsent(by: string, list: string): void;
+  /** An old phone updated. What it had put on that list from its one pile is
+   *  replaced by what this version has there, so whoever hadn't read it never will.
+   *  Without a copy there that goes for what they changed as well. */
+  replaced(by: string, list: string, id: string, hasCopy: boolean): void;
   /** A kit is put here under an id that another one had here before. */
   startAgain(mark: string, place: string, id: string): void;
   /** `kits` are all with this mark in one place; `linked` the places that an old
@@ -100,7 +110,7 @@ export function makeLedger(): Ledger {
   const marks = new Map<string, Map<string, Change[]>>();
   const all: Change[] = [];
   const earlierIds = new Map<string, string>();
-  let untold: { by: string; place: string; forget: () => void }[] = [];
+  const byOld: { by: string; place: string; id: string; sent: boolean; forget: () => void }[] = [];
 
   const changesTo = (mark: string, part: string): Change[] => {
     if (!marks.has(mark)) marks.set(mark, new Map());
@@ -115,7 +125,7 @@ export function makeLedger(): Ledger {
   };
   const add = (changes: Change[], shown: Shown, more: Partial<Change>): Change => {
     const change: Change = {
-      ...shown, by: '', old: false, on: new Set(), id: null, unsent: new Set(), seen: new Set(), in: new Set(), replacedBy: [], ...more,
+      ...shown, by: '', old: false, on: new Set(), id: null, unsent: new Set(), seen: new Set(), in: new Set(), replacedBy: [], behind: false, ...more,
     };
     changes.push(change);
     all.push(change);
@@ -155,7 +165,7 @@ export function makeLedger(): Ledger {
         const it = known ?? add(changes, shown, {});
         it.seen.add(place);
         const where = `${place} ${kit.id}`;
-        if (by && !it.in.has(where)) untold.push({ by, place, forget: () => it.in.delete(where) });
+        if (by && !it.in.has(where)) byOld.push({ by, place, id: kit.id, sent: false, forget: () => it.in.delete(where) });
         it.in.add(where);
       }
     },
@@ -199,14 +209,23 @@ export function makeLedger(): Ledger {
         c.in.add(`${place} ${id}`);
       }
     },
+    staysBehind(by) {
+      for (const c of all) if (c.by === by) c.behind = true;
+    },
     wentOut(by, list) {
       for (const c of all) if (c.by === by) c.unsent.delete(list);
-      untold = untold.filter((u) => u.by !== by || u.place !== list);
+      for (const put of byOld) if (put.by === by && put.place === list) put.sent = true;
+    },
+    replaced(by, list, id, hasCopy) {
+      for (const c of all) if (c.by === by) c.behind = false;
+      for (const put of byOld) if (put.by === by && put.place === list && put.id === id) put.forget();
+      if (hasCopy) return;
+      for (const c of all) if (c.by === by && c.id === id && c.on.has(list)) forget(c, list);
     },
     leftUnsent(by, list) {
-      for (const u of untold) if (u.by === by && u.place === list) u.forget();
+      for (const put of byOld) if (put.by === by && put.place === list && !put.sent) put.forget();
       for (const c of all) {
-        if (c.by === by && c.unsent.has(list)) forget(c, list);
+        if (c.by === by && (c.behind || c.unsent.has(list))) forget(c, list);
       }
     },
     startAgain(mark, place, id) {
