@@ -323,6 +323,34 @@ describe('back to 1.0.15 and forward again', () => {
       await thereAndBack(w, ana);
       expect(ana.shown()).toEqual(['Home: Soup', 'me: Soup', 'me: Tacos']);
     });
+
+    test('on a list she joined and left again on 1.0.15: her own list keeps it', async () => {
+      const { w, ana } = await tester(['Home']);
+      const guest = await w.phone('guest');
+      const party = share(guest, 'Party');
+      await w.pass();
+      await install(ana, 'old');
+      join(ana, party);
+      await w.pass();
+      takeOff(guest, 'Party', 'Tacos');
+      await w.pass();
+      ana.do(() => ana.L.deleteList(ana.list('Party').id));
+      await w.pass();
+      await install(ana, 'new');
+      await w.pass();
+      expect(ana.shown()).toEqual(['Home: Soup', 'Home: Tacos']);
+    });
+
+    test('the list it was on was left there: it is hers now, and stays', async () => {
+      const { w, ana } = await tester(['Home']);
+      await install(ana, 'old');
+      ana.do(() => ana.L.deleteList(ana.list('Home').id));
+      await w.pass();
+      deleteThere(ana, 'Tacos');
+      await w.pass();
+      await install(ana, 'new');
+      expect(ana.shown()).toEqual(['me: Soup', 'me: Tacos']);
+    });
   });
 
   test('launching again without going back changes nothing', async () => {
