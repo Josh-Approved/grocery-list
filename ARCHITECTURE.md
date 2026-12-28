@@ -194,7 +194,8 @@ each under the same id.
 
 A note has its own date (`data/note.ts`), so a changed number doesn't undo a note
 written elsewhere. When a merge takes the losing copy's note, the item is dated a
-millisecond on, because versions up to 1.0.15 go by that date alone.
+millisecond on, because versions up to 1.0.15 go by that date alone. The same goes
+for an item that was changed there and here in the same instant.
 
 ### Joining
 

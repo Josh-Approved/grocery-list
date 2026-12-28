@@ -98,6 +98,15 @@ test('three copies met in any order end up the same once all have met', () => {
   }
 });
 
+test('changed in the same instant here and on 1.0.15: meeting the same copy again changes nothing', () => {
+  const old = row({ quantity: 2, updatedAt: 9 });
+  const ours = { ...datedNote(row({ quantity: 3, updatedAt: 1 })), updatedAt: 9 };
+  for (const met of [merge(old, ours), merge(ours, old)]) {
+    expect(met.quantity).toBe(2);
+    for (const again of [merge(met, ours), merge(ours, met), merge(met, old), oldMerge(old, met), oldMerge(ours, met)]) expect(again).toEqual(met);
+  }
+});
+
 describe('the lines a kit brings', () => {
   test('a line names its kit, and only when there is something to say', () => {
     expect(kitLine('500 g', 'Lasagna')).toBe('500 g · Lasagna');

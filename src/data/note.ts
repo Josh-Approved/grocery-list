@@ -26,6 +26,10 @@ export interface Noted {
   noteOf?: string;
 }
 
+/** What an item's own date is for, next to the note. */
+const CONTENT = ['name', 'quantity', 'category'] as const;
+type Content = { [f in (typeof CONTENT)[number]]?: unknown };
+
 type NotedRecord = Noted & { updatedAt: number; deletedAt?: number };
 
 /** A short stand-in for a note's words, '' for no note. (FNV-1a, 32 bits.) */
@@ -70,7 +74,12 @@ export function mergeNote<T extends NotedRecord>(win: T, lose: T): T {
   if ((win.note ?? '') === (lose.note ?? '')) {
     // Remember that a note was cleared, or one from before that would come back.
     const isCleared = !win.note && win.noteAt === undefined && isStamped(lose);
-    return isCleared ? withNote(win, undefined, noteDate(lose)) : win;
+    if (!isCleared) return win;
+    const dated = withNote(win, undefined, noteDate(lose));
+    // Two changes of the same instant: the one that won wouldn't win again with
+    // this date in it, and phones would go on showing different things.
+    const isTie = win.updatedAt === lose.updatedAt && CONTENT.some((f) => (win as Content)[f] !== (lose as Content)[f]);
+    return isTie ? { ...dated, updatedAt: win.updatedAt + 1 } : dated;
   }
   // Its date is then that of the deletion, which says nothing about the note.
   if (lose.deletedAt != null && !isStamped(lose)) return win;
