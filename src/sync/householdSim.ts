@@ -935,6 +935,7 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     const { secret } = list.shareIdentity!;
     const before = placesOf(p);
     const kitsBefore = kitsOf(p);
+    const deletedThere = p.app.kits.getState().kits.filter((k) => k.place === list.id && k.deletedAt != null);
     p.app.lists.getState().deleteList(list.id);
     const after = placesOf(p);
     if (p.app.old) {
@@ -964,6 +965,8 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
       if (p.app.old && where.has(secret) && !sent.has(`${mark} ${secret}`)) removed.add(`${mark} ${secret}`);
     });
     if (p.app.old) return;
+    const others = phones.filter((o) => o !== p).flatMap((o) => o.app.kits.getState().kits.filter((k) => o.app.old || secretOf(o, k) === secret));
+    for (const k of deletedThere) ledger.leftDeleted(p.name, secret, k.id, others.filter((o) => o.id === k.id));
     const theirs = kitsBefore.filter((k) => k.place === list.id);
     // Often they look at these kits next, and the app puts them in order then.
     // Otherwise it does so later, when some may have changed.

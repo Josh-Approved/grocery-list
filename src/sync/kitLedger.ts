@@ -95,6 +95,10 @@ export interface Ledger {
   staysBehind(by: string): void;
   /** An old phone left a list: what it hadn't sent there never arrives. */
   leftUnsent(by: string, list: string): void;
+  /** They left the list after somebody had deleted this kit there. A deleted kit goes
+   *  out without its contents, so what they changed in it and nobody else there has
+   *  (`others`: their copies, deleted or not) is no longer anywhere on that list. */
+  leftDeleted(by: string, list: string, id: string, others: Kit[]): void;
   /** An old phone updated. What it had put on that list from its one pile is
    *  replaced by what this version has there, so whoever hadn't read it never will.
    *  Without a copy there that goes for what they changed as well. */
@@ -226,6 +230,12 @@ export function makeLedger(): Ledger {
       for (const put of byOld) if (put.by === by && put.place === list && !put.sent) put.forget();
       for (const c of all) {
         if (c.by === by && (c.behind || c.unsent.has(list))) forget(c, list);
+      }
+    },
+    leftDeleted(by, list, id, others) {
+      const there = others.flatMap((k) => [...partsOf(k).values()]);
+      for (const c of all) {
+        if (c.by === by && c.id === id && c.on.has(list) && !there.some((s) => s.at === c.at && s.value === c.value)) forget(c, list);
       }
     },
     startAgain(mark, place, id) {

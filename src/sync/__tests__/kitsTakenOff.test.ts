@@ -183,3 +183,46 @@ test('changed just before that, and heard of just after: the change is on the li
   }
   expect(at(ana, 'Work')).toHaveLength(1);
 });
+
+// Seed 1500488 of the household test, step by step. What was in a deleted kit isn't
+// sent, so a note that reached nobody before that is only with whoever wrote it.
+describe('a note reaches nobody, the kit is deleted, and a later change by somebody else brings it back', () => {
+  async function broughtBack(leaves: boolean) {
+    const w = new World();
+    const ana = await w.phone('ana');
+    const ben = await w.phone('ben', { old: true });
+    const cam = await w.phone('cam');
+    const secret = share(ana, 'Home');
+    for (const p of [ben, cam]) join(p, secret);
+    await w.pass();
+    kitOn(ana, 'Tacos', 'Home', ['Salsa']);
+    await w.pass();
+    const kit = (p: Phone) => at(p, 'Home', 'Tacos')[0];
+    cam.offline();
+    const line = ben.subs.get(ben.app.crypto.channelId(secret))!;
+    const { onMessage } = line;
+    line.onMessage = () => {}; // a message that gets lost on the way
+    ana.do(() => ana.K.setKitItemNote(ana.key(kit(ana)), kit(ana).items[0].id, 'the hot one'));
+    await w.pass();
+    line.onMessage = onMessage;
+    expect(ben.liveKits()[0].items[0].note).toBeUndefined();
+    ben.do(() => ben.K.deleteKit(ben.liveKits()[0].id));
+    await w.pass();
+    expect(ana.shown()).toEqual([]); // gone for her too, note and all
+    if (leaves) ana.do(() => ana.L.deleteList(ana.list('Home').id));
+    await w.pass();
+    cam.do(() => cam.K.addKitItem(cam.key(kit(cam)), 'Lime', 'en', 'Produce'));
+    cam.back();
+    await w.pass();
+    expect(ben.liveKits()).toHaveLength(1);
+    return Object.fromEntries(kit(cam).items.map((it: any) => [it.name, it.note]));
+  }
+
+  test('whoever wrote it is on the list: the note is back too', async () => {
+    expect(await broughtBack(false)).toEqual({ Salsa: 'the hot one', Lime: undefined });
+  });
+
+  test('they had left the list by then: the kit is back as the others knew it', async () => {
+    expect(await broughtBack(true)).toEqual({ Salsa: undefined, Lime: undefined });
+  });
+});
