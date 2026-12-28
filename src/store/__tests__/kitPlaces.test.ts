@@ -390,3 +390,19 @@ test('a kit that is moved keeps its name, items, amounts and notes', () => {
     });
   }
 });
+
+test('Undo for an item, or typing, in a kit that somebody just deleted does not delete it anew', () => {
+  const before = kit('k', 'A');
+  useKitsStore.setState({ kits: [before], hydrated: true });
+  const item = K().getKit('A/k')!.items[0];
+  K().deleteKitItem('A/k', item.id);
+  const gone = K().getKit('A/k')!.updatedAt + 100;
+  K().mergeRemoteKits('A', [sent({ ...before, deletedAt: gone, updatedAt: gone })]);
+  K().restoreKitItems('A/k', [item]);
+  K().renameKit('A/k', 'Renamed');
+  K().setKitItemQuantity('A/k', item.id, 5);
+  K().addKitItem('A/k', 'Chips');
+  // They undo it: the kit is back here too.
+  K().mergeRemoteKits('A', [sent({ ...before, updatedAt: gone + 1 })]);
+  expect(names('A')).toEqual(['Kit k']);
+});
