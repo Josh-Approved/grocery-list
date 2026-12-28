@@ -97,9 +97,12 @@ interface Phone {
   /** The kits in a file it exported once. */
   file: Kit[];
   /** It is back on 1.0.15: the live kits this version had here (`left`: its list was
-   *  deleted, so it needn't be there twice), the ids of all of them, and the items
-   *  that 1.0.15 had already. */
-  kept: { live: { mark: string; spot: string; place?: string; left: boolean }[]; ids: Set<string>; items: Set<string> } | null;
+   *  deleted, so it needn't be there twice), the ids of all of them, and the names and
+   *  items that 1.0.15 had already or that were in the deleted ones, with their
+   *  dates. `undone`: as below, and 1.0.15 doesn't send that. */
+  kept: { live: { mark: string; spot: string; place?: string; left: boolean }[]; kits: Kit[]; ids: Set<string>; dates: Map<string, number>; undone: Set<string> } | null;
+  /** `mark` + `secret` of kits it brought back by Undo. */
+  undone: Set<string>;
 }
 
 export interface Options {
@@ -591,19 +594,36 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
   /** Somebody deleted this kit on this very list. */
   const deletedOn = (mark: string, spot: string) => deletedByHand.has(`${mark} ${spot}`);
 
+  /** The name and the items of a kit, and when each was last changed. */
+  const datesOf = (kit: Kit): [string, number][] => [
+    ['name', kit.nameUpdatedAt ?? kit.createdAt],
+    ...kit.items.map((it): [string, number] => [`item ${it.id}`, Math.max(it.updatedAt, it.deletedAt ?? 0)]),
+  ];
+  /** Only what shows, and how it shows, in the same order. */
+  const shownIn = (kit: Kit) => datesOf({ ...kit, items: kit.items.filter((it) => it.deletedAt == null) });
+  const textsOf = (kit: Kit) => [
+    `name ${kit.name}`,
+    ...kit.items.filter((it) => it.deletedAt == null).map((it) => `item ${JSON.stringify([it.id, it.name, it.quantity ?? 1, it.note ?? ''])}`),
+  ];
+
   /** Put 1.0.15 back, on the same data. */
   async function goBack(p: Phone): Promise<void> {
     await close(p);
     const { kits } = p.app.kits.getState();
     const spotted = (k: Kit) => ({ mark: markOf(k) ?? '', spot: spotsOf(p, k)[0], place: k.place, left: !!k.place && !secretOf(p, k) });
     const ids = new Set(kits.map((k) => k.id));
-    p.kept = { live: live(kits).map(spotted), ids, items: new Set() };
+    p.kept = { live: live(kits).map(spotted), kits: live(kits), ids, dates: new Map(), undone: p.undone };
+    p.undone = new Set();
+    const { dates } = p.kept;
+    const had = (k: Kit) => datesOf(k).forEach(([part, at]) => dates.set(`${k.id} ${part}`, Math.max(at, dates.get(`${k.id} ${part}`) ?? 0)));
+    kits.filter((k) => k.deletedAt != null).forEach(had);
+    const pile = p.disk.rows('SELECT * FROM kits').map((row) => ({ ...row, items: JSON.parse(String(row.items)) }) as unknown as Kit);
+    for (const k of pile) {
+      ids.add(k.id);
+      had(k);
+    }
     p.app = appFor(p.slot, true);
     await open(p);
-    for (const k of p.app.kits.getState().kits) {
-      ids.add(k.id);
-      for (const it of k.items) p.kept.items.add(`${it.id} ${it.updatedAt}`);
-    }
     ledger.staysBehind(p.name);
     out.wentBack++;
   }
@@ -640,14 +660,30 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
         if (!isAt(markOf(kit) ?? '', spot)) out.lost.push(`${p.name} lost ${markOf(kit)} on update day`);
       }
     }
-    // What was written there is still here, in one of the kit's places, unless the
-    // kit was deleted here after that.
-    const items = new Set(kitsOf(p).flatMap((k) => k.items.map((it) => `${markOf(k)} ${it.id}`)));
-    for (const kit of before.filter((k) => after.has(markOf(k) ?? ''))) {
-      for (const it of kit.items) {
-        const isGone = p.app.kits.getState().kits.some((k) => k.id === kit.id && (k.deletedAt ?? 0) > it.updatedAt);
-        const isNew = !isGone && !kept.items.has(`${it.id} ${it.updatedAt}`);
-        if (isNew && !items.has(`${markOf(kit)} ${it.id}`)) out.lost.push(`${p.name} lost ${it.name} from ${markOf(kit)} by updating again`);
+    // Whatever came into a kit there, from anyone, is still here in one of its places
+    // (or what somebody made of it later), also when this version had deleted the kit.
+    // Only what it had deleted together with the kit stays gone.
+    const latest = new Map<string, number>();
+    const shown = new Set(kitsOf(p).flatMap((k) => textsOf(k).map((text) => `${markOf(k)} ${text}`)));
+    for (const k of kitsOf(p)) {
+      for (const [part, at] of datesOf(k)) latest.set(`${markOf(k)} ${part}`, Math.max(at, latest.get(`${markOf(k)} ${part}`) ?? 0));
+    }
+    for (const kit of before) {
+      const texts = textsOf(kit);
+      for (const [i, [part, at]] of shownIn(kit).entries()) {
+        // The same name or amount given again changes nothing.
+        if (at <= (kept.dates.get(`${kit.id} ${part}`) ?? 0) || shown.has(`${markOf(kit)} ${texts[i]}`)) continue;
+        out.kitsChecked++;
+        if ((latest.get(`${markOf(kit)} ${part}`) ?? 0) < at) out.lost.push(`${p.name} lost ${part} from ${markOf(kit)} by updating again`);
+      }
+    }
+    // And what the kits held before going back, where they still are.
+    for (const kit of kept.kits) {
+      const now = kitsOf(p).find((k) => k.id === kit.id && k.place === kit.place);
+      const dates = new Map(now && datesOf(now));
+      for (const [part, at] of now ? datesOf(kit) : []) {
+        out.kitsChecked++;
+        if ((dates.get(part) ?? 0) < at) out.lost.push(`${p.name} lost ${part} from ${markOf(kit)}, which it had before going back`);
       }
     }
     for (const kit of pile) {
@@ -763,6 +799,7 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     if (back && !where.includes(spots[0])) stays(p, mark);
     for (const secret of where.filter((s) => spots.includes(s))) {
       ledger.putBack(secret, kit.id, p.name);
+      p.undone.add(`${mark} ${secret}`);
       // Unless somebody else deleted it as well.
       if (!deletions.some(([s, , its]) => s === secret && its === mark)) removed.delete(`${mark} ${secret}`);
     }
@@ -905,6 +942,13 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
       // of this version still sends it.
       deletions = deletions.filter((d) => d[0] !== secret || d[3] !== p || told.has(d));
       ledger.leftUnsent(p.name, secret);
+      // Whoever hadn't heard that a deletion was undone never will: 1.0.15 has sent
+      // its own kits in place of that.
+      for (const one of p.kept?.undone ?? []) {
+        const [mark, there] = one.split(' ');
+        const others = phones.filter((o) => o !== p && secretsOf(o).includes(secret));
+        if (there === secret && others.some((o) => !placesOf(o).get(mark)?.has(secret))) removed.add(one);
+      }
       // Nor does 1.0.15 send the kits it doesn't know, which this version had there.
       for (const { mark, spot } of p.kept?.live ?? []) {
         // A copy may have gone on there under a new id that nobody has heard of.
@@ -974,7 +1018,7 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     const p: Phone = {
       name: `phone ${i}`, slot: i, app: appFor(i, old), disk: makeFakeSqlite({ immediate: true }),
       // Most clocks are off by up to a minute, some by hours.
-      skew: Math.floor((rand() - 0.5) * (chance(0.15) ? 22 * 3_600_000 : 120_000)), online: true, subs: new Map(), inbox: [], piled: new Set(), undo: null, file: [], kept: null,
+      skew: Math.floor((rand() - 0.5) * (chance(0.15) ? 22 * 3_600_000 : 120_000)), online: true, subs: new Map(), inbox: [], piled: new Set(), undo: null, file: [], kept: null, undone: new Set(),
     };
     phones.push(p);
     await open(p);
