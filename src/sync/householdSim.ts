@@ -615,7 +615,7 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     const before = kitsOf(p);
     const pile = p.app.kits.getState().kits;
     const lists = secretsOf(p);
-    const placed = p.disk.rows('SELECT place, id FROM placed_kits');
+    const placed = p.disk.rows('SELECT place, id FROM placed_kits WHERE deletedAt IS NULL');
     p.app = appFor(p.slot, false);
     p.kept = null;
     await open(p);
@@ -640,27 +640,31 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
         if (!isAt(markOf(kit) ?? '', spot)) out.lost.push(`${p.name} lost ${markOf(kit)} on update day`);
       }
     }
-    // What was written there is still here, in one of the kit's places.
+    // What was written there is still here, in one of the kit's places, unless the
+    // kit was deleted here after that.
     const items = new Set(kitsOf(p).flatMap((k) => k.items.map((it) => `${markOf(k)} ${it.id}`)));
     for (const kit of before.filter((k) => after.has(markOf(k) ?? ''))) {
       for (const it of kit.items) {
-        const isNew = !kept.items.has(`${it.id} ${it.updatedAt}`);
+        const isGone = p.app.kits.getState().kits.some((k) => k.id === kit.id && (k.deletedAt ?? 0) > it.updatedAt);
+        const isNew = !isGone && !kept.items.has(`${it.id} ${it.updatedAt}`);
         if (isNew && !items.has(`${markOf(kit)} ${it.id}`)) out.lost.push(`${p.name} lost ${it.name} from ${markOf(kit)} by updating again`);
       }
     }
     for (const kit of pile) {
       const copies = placed.filter((row) => row.id === kit.id);
       for (const list of listsOf(p).filter((l) => l.shareIdentity)) {
-        // One that is new here goes to every list.
-        const hasCopy = copies.length === 0 || copies.some((row) => row.place === list.id);
+        // One that is new here goes to every list. One that went on under a new id
+        // there stays as it was: the change is in its other copies.
+        const hasCopy = !kept.ids.has(kit.id) || copies.some((row) => row.place === list.id);
         ledger.replaced(p.name, list.shareIdentity!.secret, kit.id, hasCopy);
       }
     }
     for (const kit of kitsOf(p)) {
       const mark = markOf(kit) ?? '';
       const [spot] = spotsOf(p, kit);
-      if (spot !== alone(p) && !wasAt(mark, spot) && !before.some((k) => markOf(k) === mark)) out.crossed.push(`${p.name} put ${mark} somewhere new by going back`);
-      if (deletedOn(mark, spot)) ledger.put(mark, kit, spot);
+      if (spot !== alone(p) && !allowed.get(mark)?.has(spot) && !wasAt(mark, spot) && !before.some((k) => markOf(k) === mark)) out.crossed.push(`${p.name} put ${mark} somewhere new by going back`);
+      // As on any update day: a deletion that is still on its way stands.
+      if (removed.has(`${mark} ${spot}`) && spot !== alone(p)) ledger.put(mark, kit, spot);
       else putAt(kit, [spot]);
     }
   }
@@ -901,6 +905,13 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
       // of this version still sends it.
       deletions = deletions.filter((d) => d[0] !== secret || d[3] !== p || told.has(d));
       ledger.leftUnsent(p.name, secret);
+      // Nor does 1.0.15 send the kits it doesn't know, which this version had there.
+      for (const { mark, spot } of p.kept?.live ?? []) {
+        // A copy may have gone on there under a new id that nobody has heard of.
+        if (spot === secret) spared.delete(`${mark} ${secret}`);
+        const isKnown = phones.some((one) => one !== p && placesOf(one).get(mark)?.has(secret));
+        if (spot === secret && !before.has(mark) && !isKnown) removed.add(`${mark} ${secret}`);
+      }
     }
     before.forEach((where, mark) => {
       out.kitsChecked++;

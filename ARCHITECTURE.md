@@ -183,7 +183,7 @@ each under the same id.
 - After going back to 1.0.15, a phone sends every kit in its old table to every
   shared list again, also ones that are just-you kits here. After updating again, a
   kit that was deleted there can be back, and what was changed in one there counts
-  for each of its copies.
+  for each of its copies that still has the same id.
 - A list that goes out after it was deleted here can't take into account what
   somebody cleared but hasn't been able to send.
 - Deleted kits are kept for good, on the phone and in what is sent.
