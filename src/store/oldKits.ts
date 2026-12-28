@@ -17,7 +17,7 @@
  */
 
 import type * as SQLite from 'expo-sqlite';
-import { latestKitStamp, type Kit } from '../data/kit';
+import { latestKitStamp, visibleKitItems, type Kit } from '../data/kit';
 import { noteMark } from '../data/note';
 import { mergeKit } from '../sync/mergeKits';
 import { usableKit } from '../sync/validate';
@@ -108,13 +108,23 @@ const isTaken = (v: unknown): v is [string, string][] =>
 const isKept = (v: unknown): v is { at: number; ms: number } =>
   isObject(v) && Number.isFinite(v.at) && Number.isFinite(v.ms);
 
+const asLive = ({ deletedAt: _deletedAt, nowId: _nowId, place: _place, ...kit }: Kit): Kit => kit;
+/** What a person sees of a kit. */
+const looksOf = (kit: Kit) =>
+  JSON.stringify([
+    kit.name,
+    visibleKitItems(kit).map((it) => JSON.stringify([it.id, it.name, it.quantity, it.note ?? '', it.category])).sort(),
+  ]);
+
 /**
  * A kit that is here already and was changed in the old table since. Its copies
  * get the change, wherever it is.
  *
  * Where it has been deleted here, it stays deleted. If it was changed there after
- * that, it comes back as just this person's: it may have been taken off a list on
- * purpose. Null when it can't be read, and then the old table is kept.
+ * that, or has something in it that was never here (from somebody who hadn't heard
+ * of the deletion), it comes back as just this person's: it may have been taken off
+ * a list on purpose. `next` are the kits it went on as. Null when it can't be read,
+ * and then the old table is kept.
  *
  * Where it has been deleted there, that may have been done by anyone, on any list
  * that phone was on: older versions have one pile of kits and don't say. So it only
@@ -128,6 +138,7 @@ const isKept = (v: unknown): v is { at: number; ms: number } =>
 function changedCopies(
   row: OldKitRow,
   copies: KitRow[],
+  next: KitRow[],
   shared: string[],
   listLeft: boolean,
   read: (row: KitRow) => unknown,
@@ -152,7 +163,13 @@ function changedCopies(
     else out.push(mergeKit(kit, theirs));
   }
   const last = Math.max(...(ours as Kit[]).map((kit) => Math.max(kit.updatedAt, kit.deletedAt ?? 0)));
-  if (isLive(theirs) && !out.some(isLive) && latestKitStamp(theirs) > last) out.push(theirs);
+  if (isLive(theirs) && !out.some(isLive)) {
+    // Together with what is known here, so that an item removed here stays removed.
+    const all = (ours as Kit[]).reduce((a, b) => mergeKit(a, asLive(b)), asLive(theirs));
+    const known = [...(ours as Kit[]), ...next.flatMap((kit) => usableKit(read(kit)) ?? [])];
+    const isKnown = known.some((kit) => looksOf(mergeKit(asLive(kit), asLive(theirs))) === looksOf(kit));
+    if (latestKitStamp(theirs) > last || !isKnown) out.push(all);
+  }
   return out.map(write);
 }
 
@@ -209,7 +226,10 @@ export async function planTakeOver(
   const changed: KitRow[] = [];
   for (const row of news) {
     if (isFresh(row)) continue;
-    const next = changedCopies(row, copies.get(row.id)!, shared, listLeft, read, write);
+    const ours = copies.get(row.id)!;
+    const newIds = ours.flatMap((copy) => usableKit(read(copy))?.nowId ?? []);
+    const goneOnAs = newIds.flatMap((id) => copies.get(id) ?? []);
+    const next = changedCopies(row, ours, goneOnAs, shared, listLeft, read, write);
     if (next) changed.push(...next);
     else unread.add(row.id);
   }

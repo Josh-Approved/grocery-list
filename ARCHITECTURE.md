@@ -158,6 +158,8 @@ each under the same id.
 - That table doesn't say who deleted a kit, or on which list. So a deletion in it
   counts only for the one shared list there is, and never for a just-you kit.
   Otherwise the kit stays.
+- A kit that was deleted or moved here, and that got something new in that table
+  since, comes back as a just-you kit.
 
 **The same shared list twice** on one phone becomes one entry at launch
 (`store/oneEntry.ts`).

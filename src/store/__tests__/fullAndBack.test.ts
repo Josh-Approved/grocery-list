@@ -255,6 +255,102 @@ describe('back to 1.0.15 and forward again', () => {
     expect(ana.shown()).toEqual(['Home: Soup', 'me: Best tacos', 'me: Tacos']);
   });
 
+  describe('something is added there to a kit that was taken off its list here', () => {
+    const itemsOf = (p: Phone, name: string) =>
+      p.liveKits().filter((k) => k.name === name).map((k) => k.items.filter((i: any) => i.deletedAt == null).map((i: any) => i.name).sort());
+
+    test.each([['stays on', false], ['deletes', true]])('by somebody who had not heard of it, and she %s the list', async (_n, leaves) => {
+      const { w, ana } = await tester(['Home']);
+      const ben = await w.phone('ben');
+      join(ben, ana.list('Home').shareIdentity.secret);
+      await w.pass();
+      ana.offline();
+      ben.do(() => ben.K.addKitItem(ben.key(at(ben, 'Home', 'Tacos')[0]), 'Rice', 'en', 'Pantry'));
+      await w.pass();
+      ana.do(() => ana.K.moveKit(ana.key(ana.kit('Home: Tacos')), ''));
+      await w.pass();
+      await install(ana, 'old');
+      ana.back();
+      await w.pass();
+      expect(itemsOf(ana, 'Tacos')).toEqual([expect.arrayContaining(['Rice'])]);
+      if (leaves) ana.do(() => ana.L.deleteList(ana.list('Home').id));
+      ana.offline();
+      await w.pass();
+      await install(ana, 'new');
+      expect(itemsOf(ana, 'Tacos').flat()).toContain('Rice');
+      const shown = ana.shown();
+      await ana.restart();
+      expect(ana.shown()).toEqual(shown);
+    });
+
+    // Seed 1340089 of the household test, step by step.
+    test('what comes in there is older than what was deleted here: it stays off the list', async () => {
+      const { w, ana } = await tester(['Home']);
+      const ben = await w.phone('ben');
+      join(ben, ana.list('Home').shareIdentity.secret);
+      await w.pass();
+      const key = () => ben.key(at(ben, 'Home', 'Tacos')[0]);
+      const add = () => ben.do(() => ben.K.addKitItem(key(), 'Rice', 'en', 'Pantry'));
+      add();
+      await w.pass();
+      const [rice] = at(ben, 'Home', 'Tacos')[0].items.filter((i: any) => i.name === 'Rice');
+      const first = JSON.stringify(at(ben, 'Home', 'Tacos')[0].items); // what a phone without a connection still has
+      ben.do(() => ben.K.deleteKitItem(key(), rice.id));
+      ben.do(() => ben.K.restoreKitItems(key(), [rice]));
+      await w.pass();
+      ben.do(() => ben.K.moveKit(key(), ''));
+      await w.pass();
+      expect(ana.shown()).toEqual(['Home: Soup']);
+      ana.offline();
+      await install(ana, 'old');
+      await ana.close();
+      ana.disk.exec(`UPDATE kits SET items = '${first}' WHERE name = 'Tacos'`); // it has come in
+      await ana.open();
+      expect(itemsOf(ana, 'Tacos')).toEqual([['Rice', 'Salsa']]);
+      await install(ana, 'new');
+      expect(ana.shown()).toEqual(['Home: Soup']);
+    });
+
+    // Seed 1330232 of the household test, step by step.
+    test('she undoes deleting it, goes back before that is sent, and deletes the list there: it is hers', async () => {
+      const { w, ana } = await tester(['Home']);
+      const ben = await w.phone('ben');
+      join(ben, ana.list('Home').shareIdentity.secret);
+      await w.pass();
+      const key = ana.key(ana.kit('Home: Tacos'));
+      ana.do(() => ana.K.deleteKit(key));
+      await w.pass();
+      ana.offline();
+      ana.do(() => ana.K.restoreKit(key));
+      await install(ana, 'old');
+      ana.do(() => ana.L.deleteList(ana.list('Home').id));
+      ana.back();
+      await w.pass();
+      await install(ana, 'new');
+      await w.pass();
+      expect(ana.shown()).toEqual(['me: Soup', 'me: Tacos']);
+      expect(ben.shown()).toEqual(['Home: Soup']);
+    });
+
+    test('nothing new was added: it stays off the list, and she has it once', async () => {
+      const { w, ana } = await tester(['Home']);
+      const ben = await w.phone('ben');
+      join(ben, ana.list('Home').shareIdentity.secret);
+      await w.pass();
+      ben.do(() => ben.K.addKitItem(ben.key(at(ben, 'Home', 'Tacos')[0]), 'Rice', 'en', 'Pantry'));
+      await w.pass();
+      ana.offline();
+      ana.do(() => ana.K.moveKit(ana.key(ana.kit('Home: Tacos')), ''));
+      await w.pass();
+      await install(ana, 'old');
+      ana.back(); // Rice is new to this version, though not to her
+      await w.pass();
+      ana.offline();
+      await install(ana, 'new');
+      expect(ana.shown()).toEqual(['Home: Soup', 'me: Tacos']);
+    });
+  });
+
   const deleteThere = (p: Phone, name: string) =>
     p.do(() => p.K.deleteKit(p.liveKits().find((k) => k.name === name).id));
 
