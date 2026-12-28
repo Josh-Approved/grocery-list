@@ -400,9 +400,10 @@ test('Undo for an item, or typing, in a kit that somebody just deleted does not 
   K().mergeRemoteKits('A', [sent({ ...before, deletedAt: gone, updatedAt: gone })]);
   K().restoreKitItems('A/k', [item]);
   K().renameKit('A/k', 'Renamed');
-  K().setKitItemQuantity('A/k', item.id, 5);
   K().addKitItem('A/k', 'Chips');
+  expect(names('A')).toEqual([]);
   // They undo it: the kit is back here too.
   K().mergeRemoteKits('A', [sent({ ...before, updatedAt: gone + 1 })]);
-  expect(names('A')).toEqual(['Kit k']);
+  expect(names('A')).toEqual(['Renamed']);
+  expect(visibleKitItems(live('A')[0]).map((it) => it.name)).toEqual(['Salsa', 'Chips']);
 });

@@ -281,9 +281,9 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
     ];
   }
 
-  /** Map one kit by key through `fn`, bump its updatedAt, persist. A deleted kit
-   *  can only be brought back: anything else would date the deletion later, past
-   *  the Undo of whoever deleted it. */
+  /** Map one kit by key through `fn`, bump its updatedAt, persist. In a kit that
+   *  is deleted the change is kept, in case it comes back, but the kit's date stays:
+   *  a later one would put the deletion past the Undo of whoever deleted it. */
   function mutate(asked: string, fn: (k: Kit) => Kit): void {
     // The screen may still have the id it opened with.
     const key = followKit(get().kits, asked);
@@ -293,8 +293,7 @@ export const useKitsStore = create<KitsState>()((set, get, api) => {
       kits: s.kits.map((k) => {
         if (kitKey(k) !== key) return k;
         const next = fn(k);
-        if (next.deletedAt != null) return k;
-        updated = { ...next, updatedAt: editDate(next.updatedAt) };
+        updated = next.deletedAt != null ? next : { ...next, updatedAt: editDate(next.updatedAt) };
         return updated;
       }),
     }));
