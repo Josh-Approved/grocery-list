@@ -39,19 +39,15 @@ function kitClock(k: Kit): number {
   return k.deletedAt != null ? Math.max(k.updatedAt, k.deletedAt) : k.updatedAt;
 }
 
-/** The id a deleted kit lives on under. It belongs to that deletion: a kit that
- *  somebody brought back since is a kit of its own again. */
+/** The id a deleted kit lives on under. */
 function newIdOf(k: Kit): string | undefined {
   return k.deletedAt != null && typeof k.nowId === 'string' ? k.nowId : undefined;
 }
 
-/** Between two copies the later one counts, and at the same date one that has a
- *  new id: phones up to 1.0.15 drop it. */
-function laterNewId(a: Kit, b: Kit): string | undefined {
-  const ca = kitClock(a);
-  const cb = kitClock(b);
-  if (ca !== cb) return newIdOf(ca > cb ? a : b);
-  if ((a.deletedAt == null) !== (b.deletedAt == null)) return newIdOf(a.deletedAt != null ? a : b);
+/** Once a kit has a new id it keeps it, whatever happens under the old one:
+ *  somebody who changes that hasn't heard yet, and phones up to 1.0.15 leave the
+ *  new id out. What they did goes to the new one (followNewIds). */
+function eitherNewId(a: Kit, b: Kit): string | undefined {
   const [x, y] = [newIdOf(a), newIdOf(b)];
   return x !== undefined && y !== undefined ? (x >= y ? x : y) : (x ?? y);
 }
@@ -68,7 +64,7 @@ export function mergeKit(local: Kit, remote: Kit): Kit {
   else head = remote.deletedAt != null ? remote : local;
 
   const nameHead = laterName(local, remote);
-  const nowId = laterNewId(local, remote);
+  const nowId = eitherNewId(local, remote);
   return {
     ...mergeExtra({ record: local, clock: lc }, { record: remote, clock: rc }, KNOWN),
     ...(local.place ? { place: local.place } : {}),
@@ -79,7 +75,7 @@ export function mergeKit(local: Kit, remote: Kit): Kit {
     // Always merge the item sets — two live devices may have edited different
     // ingredients of the same kit while disconnected.
     items: mergeRecordSet(local.items, remote.items, mergeKitNote),
-    deletedAt: head.deletedAt,
+    deletedAt: nowId === undefined ? head.deletedAt : Math.max(local.deletedAt ?? 0, remote.deletedAt ?? 0),
     createdAt: Math.min(local.createdAt, remote.createdAt),
     updatedAt: Math.max(local.updatedAt, remote.updatedAt),
   };
@@ -107,8 +103,9 @@ function adopted(remote: Kit): Kit {
  * A kit that was given a new id (`nowId`, see reissue in store/kits.ts) leaves
  * its old entry behind as deleted. Someone may have changed the kit under the
  * old id before hearing of that, so whatever is there is carried over: items
- * and name, each by its own date. Whether the new one is there or deleted is
- * its own business.
+ * and name, each by its own date. If the new one has been deleted, a later change
+ * brings it back, as it would for any kit. If the new one isn't known here, the
+ * changed kit stays where it is.
  *
  * A kit that was given a new id twice goes straight to the last one, and the
  * items leave the old entry when they arrive in the new one. So however these
@@ -124,10 +121,17 @@ function followNewIds(byId: Map<string, Kit>): void {
     if (olds) olds.push(old);
     else arriving.set(now, [old]);
   }
+  for (const old of [...byId.values()]) {
+    if (!wasChangedSince(old) || (lastOne(old) ?? old) !== old) continue;
+    const { nowId: _unknown, ...kit } = old;
+    byId.set(old.id, { ...kit, deletedAt: undefined });
+  }
   for (const [now, olds] of arriving) {
     const nameHead = olds.reduce(laterName, now);
+    const changed = Math.max(0, ...olds.filter(wasChangedSince).map((old) => old.updatedAt));
     byId.set(now.id, {
       ...now,
+      ...(now.deletedAt != null && changed > kitClock(now) ? { deletedAt: undefined, updatedAt: changed } : {}),
       name: nameHead.name,
       nameUpdatedAt: nameClock(nameHead),
       items: mergeRecordSet(now.items, olds.flatMap((old) => old.items), mergeKitNote),
@@ -135,6 +139,10 @@ function followNewIds(byId: Map<string, Kit>): void {
     for (const old of olds) if (old.items.length > 0) byId.set(old.id, { ...old, items: [] });
   }
 }
+
+/** Somebody changed this kit under its old id after it got a new one: only then is
+ *  it dated later than its deletion. */
+const wasChangedSince = (old: Kit) => newIdOf(old) !== undefined && old.updatedAt > old.deletedAt!;
 
 /** Finds the kit that new ids lead to: itself when it has none, null when they
  *  lead round in a ring. Remembers, so that a long string is walked only once. */

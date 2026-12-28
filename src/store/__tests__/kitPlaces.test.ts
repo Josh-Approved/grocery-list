@@ -137,13 +137,26 @@ describe('deleting', () => {
     expect(visibleKitItems(k).map((it) => `${it.quantity} ${it.name}`).sort()).toEqual(['1 Lime', '5 Salsa']);
   });
 
-  test('a kit whose id was already replaced once can be replaced again', () => {
+  // This expected two kits until December 2026. The new id can be told to belong to
+  // the old one, so what 1.0.15 brings back is the same kit, and now stays one.
+  test('a kit that 1.0.15 brings back under its old id is still one kit where it has a new one', () => {
     useKitsStore.setState({ kits: [kit('k', 'A'), kit('k', 'B')] });
     K().deleteKit('A/k');
-    // 1.0.15 brings the old one back to both lists.
-    const back = kit('k', undefined, { updatedAt: Date.now() + 5000, name: 'Back' });
+    const later = Date.now() + 5000;
+    const back = kit('k', undefined, { updatedAt: later, nameUpdatedAt: later, name: 'Back' });
     K().mergeRemoteKits('A', [back]);
     K().mergeRemoteKits('B', [back]);
+    expect(names('A')).toEqual(['Back']);
+    expect(names('B')).toEqual(['Back']);
+    K().deleteKit('A/k');
+    expect(live('A')).toEqual([]);
+    expect(names('B')).toEqual(['Back']);
+  });
+
+  test('two kits that are there under both ids stay two', () => {
+    useKitsStore.setState({ kits: [kit('k', 'A'), kit('k', 'B')] });
+    K().deleteKit('A/k');
+    useKitsStore.setState({ kits: [kit('k', 'A'), kit('k', 'B'), ...live('B')] });
     expect(live('B')).toHaveLength(2);
     K().deleteKit('A/k');
     expect(live('B')).toHaveLength(2);

@@ -227,3 +227,30 @@ describe('a note on a kit item', () => {
     expect(only(mergeKits1015(changed, of(here)))).toEqual(here);
   });
 });
+
+describe('a kit that goes on under a new id', () => {
+  const old = kit({ id: 'k', nowId: 'n', deletedAt: 10, updatedAt: 10 } as Partial<Kit> & { id: string });
+  const now = (over: Partial<Kit> = {}) => kit({ id: 'n', items: [item({ id: 'Salsa' })], updatedAt: 5, ...over });
+  const changed = kit({ id: 'k', updatedAt: 30, items: [item({ id: 'Salsa' }), item({ id: 'Lime', updatedAt: 30 })] });
+  const live = (ks: Kit[]) => ks.filter((k) => k.deletedAt == null).map((k) => `${k.id}: ${k.items.map((it) => it.id).sort()}`);
+
+  test('is one kit in whatever order three phones hear of it', () => {
+    const three = [[old, now()], [changed], [old, now({ deletedAt: 20, updatedAt: 20 })]];
+    const results = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]].map((order) => {
+      const once = order.reduce<Kit[]>((all, i) => mergeKits(all, three[i]), []);
+      expect(mergeKits(once, once)).toEqual(once);
+      return once;
+    });
+    for (const a of results) for (const b of results) expect(live(mergeKits(a, b))).toEqual(['n: Lime,Salsa']);
+  });
+
+  test('stays deleted when it was deleted after the change', () => {
+    expect(live(mergeKits([old, now({ deletedAt: 40, updatedAt: 40 })], [changed]))).toEqual([]);
+  });
+
+  test('a change to it is not lost while the new one has not arrived', () => {
+    const waiting = mergeKits([old], [changed]);
+    expect(live(waiting)).toEqual(['k: Lime,Salsa']);
+    expect(live(mergeKits(waiting, [old, now()]))).toEqual(['n: Lime,Salsa']);
+  });
+});
