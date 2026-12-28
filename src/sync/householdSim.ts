@@ -321,6 +321,8 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
   const everRemoved = new Set<string>();
   /** The same by the kit's id, as [secret, id, mark, who]. */
   let deletions: [string, string, string, Phone][] = [];
+  /** Those of them that others have been sent. */
+  const told = new Set<(typeof deletions)[number]>();
   /** `mark` + whose, for a kit that stayed when its list was deleted. When it is on
    *  another list of theirs by the time the app looks, it stays only there. */
   const leftWith = new Set<string>();
@@ -412,6 +414,7 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
         }
         allow(mark, s);
         if (k.deletedAt == null) ledger.put(mark, k, s, p.name);
+        else ledger.mayShow(mark, k, s);
       }
     }
   };
@@ -450,7 +453,10 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     if (!phone.online || phone.subs.get(channel) !== sub) return;
     out.messages++;
     inspect(phone, channel, ct);
-    if (slot === 'kits') ledger.wentOut(phone.name, channelName.get(channel)!);
+    if (slot === 'kits') {
+      ledger.wentOut(phone.name, channelName.get(channel)!);
+      deletions.filter(([s, , , by]) => s === channelName.get(channel) && by === phone).forEach((d) => told.add(d));
+    }
     const post: Post = { channel, from: author, slot: slot ?? '', ct, at: now };
     if (slot) box.set(`${channel}|${author}|${slot}`, post);
     for (const other of phones) {
@@ -791,7 +797,7 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
     if (p.app.old) {
       // What it did there may not have been sent yet, and won't be now. A phone
       // of this version still sends it.
-      deletions = deletions.filter(([s, , , by]) => s !== secret || by !== p);
+      deletions = deletions.filter((d) => d[0] !== secret || d[3] !== p || told.has(d));
       ledger.leftUnsent(p.name, secret);
     }
     before.forEach((where, mark) => {
@@ -981,7 +987,11 @@ export async function runHousehold({ seed, mix, steps = 45 }: Options): Promise<
       if (!spots.has(alone(p)) || removed.has(`${mark} ${alone(p)}`)) continue;
       out.mineChecked++;
       if (here.has(mark)) continue;
-      const onList = secretsOf(p).some((s) => placesOf(p).get(mark)?.has(s) || (spots.has(s) && [...together(s)].some((one) => everRemoved.has(`${mark} ${one}`))));
+      // It was on another list of theirs too, so it was one kit. It still is there,
+      // or somebody has deleted it there since.
+      const onList =
+        secretsOf(p).some((s) => placesOf(p).get(mark)?.has(s)) ||
+        [...spots].some((s) => secrets.includes(s) && [...together(s)].some((one) => everRemoved.has(`${mark} ${one}`)));
       if (!onList || !leftWith.has(`${mark} ${alone(p)}`)) out.lost.push(`${mark}, which is just theirs, is gone on ${p.name}`);
     }
     checkContents(p, alone(p));

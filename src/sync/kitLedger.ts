@@ -73,6 +73,9 @@ export interface Ledger {
   /** This kit is now in `place` as it is. `by`: the old phone that will tell the
    *  others there. */
   put(mark: string, kit: Kit, place: string, by?: string): void;
+  /** An old phone had this one deleted. If somebody else still has it, what was in
+   *  it can show there. */
+  mayShow(mark: string, kit: Kit, place: string): void;
   change(mark: string, before: Kit, after: Kit, on: string[], by: string, old: boolean): void;
   /** The kit goes on under a new id. (An old phone passes that id on.) */
   goesOnAs(place: string, id: string, newId: string): void;
@@ -154,6 +157,12 @@ export function makeLedger(): Ledger {
         const where = `${place} ${kit.id}`;
         if (by && !it.in.has(where)) untold.push({ by, place, forget: () => it.in.delete(where) });
         it.in.add(where);
+      }
+    },
+    mayShow(mark, kit, place) {
+      for (const [part, shown] of partsOf(kit)) {
+        const changes = changesTo(mark, part);
+        (changes.find((c) => c.value === shown.value && c.at === shown.at) ?? add(changes, shown, {})).seen.add(place);
       }
     },
     change(mark, before, after, on, by, old) {
