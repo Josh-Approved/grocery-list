@@ -115,10 +115,19 @@ const isKept = (v: unknown): v is { at: number; ms: number } =>
  * Where it has been deleted here, it stays deleted. If it was changed there after
  * that, it comes back as just this person's: it may have been taken off a list on
  * purpose. Null when it can't be read, and then the old table is kept.
+ *
+ * Where it has been deleted there, that may have been done by anyone, on any list
+ * that phone was on: older versions have one pile of kits and don't say. So it only
+ * counts for the list it is known to come from: the one whose copy was deleted at
+ * that very moment, or the only shared list there is. A kit that is just this
+ * person's always stays. A copy on another list stays too, dated after the
+ * deletion, as the older version has already told the people on that list. That
+ * can bring a kit back that this person deleted themselves, but not lose one.
  */
 function changedCopies(
   row: OldKitRow,
   copies: KitRow[],
+  shared: string[],
   read: (row: KitRow) => unknown,
   write: (kit: Kit) => KitRow
 ): KitRow[] | null {
@@ -126,9 +135,17 @@ function changedCopies(
   const ours = copies.map((copy) => usableKit(read(copy)));
   if (!theirs || ours.some((kit) => kit === null)) return null;
   const isLive = (kit: Kit) => kit.deletedAt == null;
+  const places = new Set([...shared, ...copies.flatMap(({ place }) => (place ? [place] : []))]);
+  const deletedOn = (ours as Kit[]).some((kit) => kit.deletedAt === theirs.deletedAt) || places.size > 1 ? null : [...places][0];
   const out: Kit[] = [];
   for (const kit of ours as Kit[]) {
     if (!isLive(kit) && isLive(theirs) && kit.place) out.push(kit);
+    else if (isLive(kit) && !isLive(theirs) && (!kit.place || kit.place !== deletedOn)) {
+      // What else was changed there still counts.
+      const kept = mergeKit(kit, { ...theirs, deletedAt: undefined });
+      const deleted = Math.max(theirs.updatedAt, theirs.deletedAt!);
+      out.push({ ...kept, updatedAt: kit.place ? Math.max(kit.updatedAt, deleted + 1) : kit.updatedAt });
+    }
     else out.push(mergeKit(kit, theirs));
   }
   const last = Math.max(...(ours as Kit[]).map((kit) => Math.max(kit.updatedAt, kit.deletedAt ?? 0)));
@@ -186,7 +203,7 @@ export async function planTakeOver(
   const changed: KitRow[] = [];
   for (const row of news) {
     if (isFresh(row)) continue;
-    const next = changedCopies(row, copies.get(row.id)!, read, write);
+    const next = changedCopies(row, copies.get(row.id)!, shared, read, write);
     if (next) changed.push(...next);
     else unread.add(row.id);
   }

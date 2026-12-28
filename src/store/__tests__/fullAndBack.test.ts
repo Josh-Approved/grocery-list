@@ -26,6 +26,7 @@ async function install(p: Phone, version: 'old' | 'new'): Promise<void> {
   p.old = version === 'old';
   await p.open();
 }
+const takeOffMine = (p: Phone, name: string) => p.do(() => p.K.deleteKit(p.key(p.kit(`me: ${name}`))));
 const rename = (p: Phone, from: string, to: string) =>
   p.do(() => p.K.renameKit(p.key(p.liveKits().find((k) => k.name === from)), to));
 
@@ -216,13 +217,112 @@ describe('back to 1.0.15 and forward again', () => {
     expect(ana.shown()).toEqual(['Home: Soup', 'me: Best tacos', 'me: Tacos']);
   });
 
-  test('a kit deleted there is deleted here, and nothing else is', async () => {
+  const deleteThere = (p: Phone, name: string) =>
+    p.do(() => p.K.deleteKit(p.liveKits().find((k) => k.name === name).id));
+
+  // Until December 2026 this expected the kit to be gone. But that version has one
+  // pile of kits and doesn't say who deleted one, or on which list. It may have been
+  // somebody else, and then a kit that was never theirs would be lost. One that
+  // comes back can be deleted again.
+  test('a kit deleted there is still here when it is just yours', async () => {
     const { w, ana } = await tester();
     await install(ana, 'old');
-    ana.do(() => ana.K.deleteKit(ana.liveKits().find((k) => k.name === 'Tacos').id));
+    deleteThere(ana, 'Tacos');
     await w.pass();
     await install(ana, 'new');
+    expect(ana.shown()).toEqual(['me: Soup', 'me: Tacos']);
+    takeOffMine(ana, 'Tacos');
+    await ana.restart();
     expect(ana.shown()).toEqual(['me: Soup']);
+  });
+
+  test('a kit deleted there is deleted here when it can only have been on that one list', async () => {
+    const { w, ana } = await tester(['Home']);
+    await install(ana, 'old');
+    deleteThere(ana, 'Tacos');
+    await w.pass();
+    await install(ana, 'new');
+    await w.pass();
+    expect(ana.shown()).toEqual(['Home: Soup']);
+  });
+
+  describe('somebody else deletes a kit', () => {
+    /** Ana's two lists, with somebody else on each. */
+    async function family() {
+      const { w, ana } = await tester(['Home', 'Work']);
+      const ben = await w.phone('ben');
+      join(ben, ana.list('Home').shareIdentity.secret);
+      const cam = await w.phone('cam');
+      join(cam, ana.list('Work').shareIdentity.secret);
+      await w.pass();
+      return { w, ana, ben, cam };
+    }
+    const thereAndBack = async (w: World, p: Phone) => {
+      await install(p, 'old');
+      await w.pass();
+      await install(p, 'new');
+      await w.pass();
+    };
+
+    test('on one list, before she goes back: her other list keeps it, for everyone', async () => {
+      const { w, ana, ben, cam } = await family();
+      takeOff(ben, 'Home', 'Tacos');
+      await w.pass();
+      expect(ana.shown()).toEqual(['Home: Soup', 'Work: Soup', 'Work: Tacos']);
+      await thereAndBack(w, ana);
+      expect(ana.shown()).toEqual(['Home: Soup', 'Work: Soup', 'Work: Tacos']);
+      expect(cam.shown()).toEqual(['Work: Soup', 'Work: Tacos']);
+      expect(ben.shown()).toEqual(['Home: Soup']);
+    });
+
+    test('while she is on 1.0.15, so that nobody can tell on which list: nobody loses it', async () => {
+      const { w, ana, ben, cam } = await family();
+      await install(ana, 'old');
+      await w.pass();
+      takeOff(ben, 'Home', 'Tacos');
+      await w.pass();
+      await install(ana, 'new');
+      await w.pass();
+      expect(cam.shown()).toEqual(['Work: Soup', 'Work: Tacos']);
+      expect(ana.shown().filter((s) => s.startsWith('Work'))).toEqual(['Work: Soup', 'Work: Tacos']);
+      expect(at(ana, 'Home').length).toBe(at(ben, 'Home').length);
+    });
+
+    test('a private kit that 1.0.15 had put on a list stays hers when it is deleted there', async () => {
+      const { w, ana } = await tester();
+      const guest = await w.phone('guest');
+      join(guest, share(ana, 'Party'));
+      await w.pass();
+      await thereAndBack(w, ana);
+      takeOff(guest, 'Party', 'Tacos');
+      await w.pass();
+      await thereAndBack(w, ana);
+      expect(ana.shown().filter((s) => s.startsWith('me'))).toEqual(['me: Soup', 'me: Tacos']);
+      await install(ana, 'old');
+      await w.pass();
+      takeOff(guest, 'Party', 'Soup');
+      await w.pass();
+      await install(ana, 'new');
+      await w.pass();
+      expect(ana.shown().filter((s) => s.startsWith('me'))).toEqual(['me: Soup', 'me: Tacos']);
+    });
+
+    test('she had left the list with the kit as her own, and joined it again', async () => {
+      const { w, ana } = await tester(['Home']);
+      const secret = ana.list('Home').shareIdentity.secret;
+      const ben = await w.phone('ben');
+      join(ben, secret);
+      await w.pass();
+      ana.do(() => ana.L.deleteList(ana.list('Home').id));
+      await w.pass();
+      await ana.restart();
+      takeOff(ben, 'Home', 'Tacos');
+      await w.pass();
+      join(ana, secret);
+      await w.pass();
+      await thereAndBack(w, ana);
+      expect(ana.shown()).toEqual(['Home: Soup', 'me: Soup', 'me: Tacos']);
+    });
   });
 
   test('launching again without going back changes nothing', async () => {
