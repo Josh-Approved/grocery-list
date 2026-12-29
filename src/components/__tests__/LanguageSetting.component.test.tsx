@@ -4,12 +4,12 @@
  * The row-plus-sheet language picker. Five actions:
  *   • Press the trigger row → opens the selection sheet.
  *   • Press a language option (radio) → selects it (setPref) and closes.
- *   • Press "Cancel" (the scrim) → closes without changing the language.
+ *   • Press the scrim → closes without changing the language.
  *   • Press "Done" (the X) → closes without changing the language.
  *   • Press a second option later → selects that one.
  * We drive the real locale-preference store (AsyncStorage is mocked) and assert
  * observable outcomes: the sheet opens/closes and the chosen language surfaces
- * on the trigger row. Queries by role/label/text only; no testID, no snapshots.
+ * on the trigger row. Queries by role/label/text only; the one testID is the scrim, no snapshots.
  */
 
 import React from 'react';
@@ -70,13 +70,13 @@ describe('LanguageSetting', () => {
     expect(screen.getByRole('button', { name: 'Idioma, Español' })).toBeTruthy();
   });
 
-  it('closes without changing the language when the scrim (Cancel) is pressed', async () => {
+  it('closes without changing the language when the scrim is pressed', async () => {
     const user = userEvent.setup();
     await render(picker);
 
     await user.press(screen.getByRole('button', { name: 'Language, System' }));
-    // The scrim carries the Cancel accessibility label.
-    await user.press(screen.getByLabelText('Cancel'));
+    // The scrim is not a control (as one it would hide the options from VoiceOver), so it has no label; tap it by its testID.
+    await user.press(screen.getByTestId('sheet-scrim'));
 
     expect(screen.queryByRole('radio', { name: 'English' })).toBeNull();
     // Language unchanged — still System.
