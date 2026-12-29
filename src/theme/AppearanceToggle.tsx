@@ -77,7 +77,10 @@ export function AppearanceToggle({
             accessibilityLabel={labelFor(o)}
             style={[s.btn, active && s.btnActive]}
           >
-            <Text style={[s.text, active && s.textActive]}>{labelFor(o)}</Text>
+            {/* Three across: past this the words split. */}
+            <Text style={[s.text, active && s.textActive]} maxFontSizeMultiplier={1.6}>
+              {labelFor(o)}
+            </Text>
           </Pressable>
         );
       })}

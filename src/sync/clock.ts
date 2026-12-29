@@ -75,10 +75,18 @@ export class LogicalClock {
    *  once at startup, before the first `now()`. Clamped like `observe()` — a
    *  poisoned far-future value in storage (pre-logical-clock skew era) must
    *  not pin the clock into the future, where every stamp degrades into a
-   *  counter and "last writer wins" stops tracking real recency. */
-  init(persisted: number, persistSink: (v: number) => void): void {
+   *  counter and "last writer wins" stops tracking real recency.
+   *
+   *  `maxAheadMs` lifts that limit for an app that keeps its saved stamps when
+   *  they run ahead (it may be the OS clock that is behind): new edits must
+   *  then be stamped after them. */
+  init(
+    persisted: number,
+    persistSink: (v: number) => void,
+    maxAheadMs: number = this.maxSkewMs
+  ): void {
     const p = Number.isFinite(persisted) ? Math.floor(persisted) : 0;
-    const cap = this.physicalNow() + this.maxSkewMs;
+    const cap = this.physicalNow() + maxAheadMs;
     const target = Math.min(p, cap);
     // Stryker disable next-line EqualityOperator: equivalent mutant, `>=` rewrites the same value when target === this.last
     if (target > this.last) this.last = target;
@@ -114,6 +122,16 @@ export class LogicalClock {
     }
   }
 
+  /** Bring the high-water mark down to `v`. Only for an app that has just
+   *  lowered every stamp it holds to `v` or below; anything else would let a
+   *  new edit be stamped before an old one. */
+  lowerTo(v: number): void {
+    if (!Number.isFinite(v) || v >= this.last) return;
+    this.last = Math.floor(v);
+    this.lastPersisted = this.last;
+    this.sink?.(this.last);
+  }
+
   /** Current high-water mark without advancing it (diagnostics / tests). */
   peek(): number {
     return this.last;
@@ -132,8 +150,17 @@ export class LogicalClock {
 const defaultClock = new LogicalClock();
 
 /** Restore + wire persistence for the app's shared clock. */
-export function initClock(persisted: number, persistSink: (v: number) => void): void {
-  defaultClock.init(persisted, persistSink);
+export function initClock(
+  persisted: number,
+  persistSink: (v: number) => void,
+  maxAheadMs?: number
+): void {
+  defaultClock.init(persisted, persistSink, maxAheadMs);
+}
+
+/** Bring the high-water mark down, after lowering every stamp the app holds. */
+export function lowerClockTo(v: number): void {
+  defaultClock.lowerTo(v);
 }
 
 /** A new monotonic timestamp for a local edit. */

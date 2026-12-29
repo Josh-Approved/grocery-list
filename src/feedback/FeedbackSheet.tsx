@@ -29,7 +29,6 @@ import {
   ScrollView,
   TextInput,
   KeyboardAvoidingView,
-  Platform,
   ActivityIndicator,
   AccessibilityInfo,
 } from 'react-native';
@@ -151,10 +150,8 @@ export function FeedbackSheet({ visible, initialType, onClose }: Props) {
               <FeedbackTypePicker onChoose={chooseType} c={c} s={s} />
             ) : (
               // ---- Step 2: the guided form ----
-              <KeyboardAvoidingView
-                style={s.flex}
-                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-              >
+              // Android too: a Modal's window does not make room for the keyboard.
+              <KeyboardAvoidingView style={s.flex} behavior="padding">
                 <ScrollView
                   contentContainerStyle={s.formBody}
                   keyboardShouldPersistTaps="handled"

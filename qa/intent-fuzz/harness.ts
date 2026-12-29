@@ -63,8 +63,11 @@ export interface IntentFuzzConfig<Model extends object, Real extends object> {
    */
   commands: fc.Arbitrary<fc.Command<Model, Real>>[];
   /**
-   * Fresh state for one app run: a fresh model AND a fresh REAL store (use
-   * `jest.isolateModules` here to get a clean store module per run/device).
+   * Fresh state for one app run: a fresh model AND a clean REAL store. Load the
+   * store once per file (one isolated registry per simulated device for
+   * multi-device models) and reset it with `setState(getInitialState(), true)`
+   * each run. Never create a new module registry per run: it leaks one store
+   * per run and the nightly profile runs out of memory.
    */
   setup: () => FuzzSetup<Model, Real>;
   /** Optional cap on commands per story (default 60 — grocery ran 25–60). */

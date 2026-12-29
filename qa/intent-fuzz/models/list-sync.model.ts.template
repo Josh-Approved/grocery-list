@@ -7,11 +7,11 @@
  * location.)
  *
  * WHAT IT DOES. This is the grocery intent fuzzer, generalized: TWO REAL stores
- * (a fresh module instance per device via jest.isolateModules — honest clock
- * skew per device) paired on one shared list, driven through random add / check
- * / uncheck / delete / EXCHANGE stories, judged by USER INTENT — the oracles
- * that "both devices agree" (convergence alone) silently passed while the app
- * was wrong (grocery, 2026-07-03):
+ * (one isolated store per device, loaded once and reset to its initial state
+ * every run — honest clock skew per device) paired on one shared list, driven
+ * through random add / check / uncheck / delete / EXCHANGE stories, judged by
+ * USER INTENT — the oracles that "both devices agree" (convergence alone)
+ * silently passed while the app was wrong (grocery, 2026-07-03):
  *
  *   I-REACQUIRE  re-adding a checked-off item makes it an active need again.
  *   I-CHECK      the wall-clock-latest check/uncheck (clearly separated from any
@@ -33,11 +33,11 @@ import fc from 'fast-check';
 import { runIntentFuzz, intent } from '../../../qa/intent-fuzz/harness';
 import { replayRegressions } from '../../../qa/intent-fuzz/replay';
 
-jest.mock('../../storage/kv', () => ({ putTombstone: jest.fn(async () => {}), removeTombstone: jest.fn(async () => {}) }));
+jest.mock('../../storage/kv', () => ({ putTombstone: async () => {}, removeTombstone: async () => {} }));
 jest.mock('../../store/db', () => ({
-  loadAllLists: jest.fn(async () => []),
-  saveList: jest.fn(async () => {}),
-  deleteListFromDb: jest.fn(async () => {}),
+  loadAllLists: async () => [],
+  saveList: async () => {},
+  deleteListFromDb: async () => {},
 }));
 jest.mock('../../qa/qaMode', () => ({ QA_MODE: false }));
 jest.mock('../../qa/fixtures', () => ({ qaLists: () => [] }));
@@ -84,13 +84,24 @@ beforeAll(() => {
 });
 afterAll(() => dateSpy?.mockRestore());
 
-function freshStore(): Store {
-  let store!: Store;
-  jest.isolateModules(() => {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    store = require('../../store/lists').useListsStore;
-  });
-  return store;
+/**
+ * One isolated store per device name, reused and reset across runs. A fresh
+ * module registry per device per run exhausts the heap at the nightly run
+ * count (packing-list cb119f4). Device names must differ within one run, or
+ * both devices get the same store.
+ */
+const deviceStores = new Map<string, Store>();
+function storeFor(name: string): Store {
+  let store = deviceStores.get(name);
+  if (!store) {
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      store = require('../../store/lists').useListsStore;
+    });
+    deviceStores.set(name, store!);
+  }
+  store!.setState(store!.getInitialState(), true);
+  return store!;
 }
 function actAs(dev: Device, fn: () => void): void {
   worldRef.now += 30_000; // time always moves forward between actions
@@ -174,8 +185,8 @@ const commands: fc.Arbitrary<fc.Command<Model, Real>>[] = [
 ];
 
 function setup(): { model: Model; real: Real } {
-  const a: Device = { name: 'A', skewMs: 0, store: freshStore(), listId: '' };
-  const b: Device = { name: 'B', skewMs: SKEWS[2], store: freshStore(), listId: '' };
+  const a: Device = { name: 'A', skewMs: 0, store: storeFor('A'), listId: '' };
+  const b: Device = { name: 'B', skewMs: SKEWS[2], store: storeFor('B'), listId: '' };
   worldRef.now = 1_750_000_000_000;
   worldRef.skewMs = 0;
   a.listId = a.store.getState().createList('Shared');

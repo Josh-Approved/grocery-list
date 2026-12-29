@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import { StyleSheet, AccessibilityInfo } from 'react-native';
+import { StyleSheet, AccessibilityInfo, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fontFamily, space, radius, target, type as ty, hairline, type Colors } from '../theme';
 
@@ -78,6 +78,23 @@ export function useSheetBottom(): number {
   return Math.max(space.s7, useSafeAreaInsets().bottom + space.s4);
 }
 
+/** Text size (fontScale) from which the dialog buttons stack one per line —
+ *  the same threshold the home screens use for their big-text layout. */
+export const DIALOG_BIG_TEXT = 1.5;
+
+/** How a centred card or a sheet fits the screen. The modals draw under the
+ *  status bar (`statusBarTranslucent`), so a card allowed to grow to full
+ *  height keeps clear of the notch and the home indicator. */
+export function useDialogFrame(): { stacked: boolean; padTop: number; padBottom: number } {
+  const { fontScale } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  return {
+    stacked: fontScale >= DIALOG_BIG_TEXT,
+    padTop: Math.max(space.s7, insets.top + space.s4),
+    padBottom: Math.max(space.s7, insets.bottom + space.s4),
+  };
+}
+
 export function makeDialogStyles(c: Colors) {
   return StyleSheet.create({
     flex: { flex: 1 },
@@ -92,7 +109,9 @@ export function makeDialogStyles(c: Colors) {
       borderColor: c.hairline,
       paddingVertical: space.s4,
       paddingBottom: space.s7,
+      maxHeight: '100%',
     },
+    sheetScroll: { flexGrow: 0, flexShrink: 1 },
     sheetTitle: { ...ty.sm, fontFamily: fontFamily.sans, color: c.fgMuted, textAlign: 'center', paddingVertical: space.s4 },
     sheetRow: { minHeight: target.min, justifyContent: 'center', paddingHorizontal: space.s7, paddingVertical: space.s4 },
     sheetRowText: { ...ty.base, fontFamily: fontFamily.sans, color: c.fg, textAlign: 'center' },
@@ -117,7 +136,9 @@ export function makeDialogStyles(c: Colors) {
       borderWidth: hairline,
       borderColor: c.hairline,
       padding: space.s7,
+      maxHeight: '100%',
     },
+    cardScroll: { flexGrow: 0, flexShrink: 1 },
     cardTitle: { ...ty.md, fontFamily: fontFamily.sansSemibold, color: c.fg, marginBottom: space.s3 },
     cardMessage: { ...ty.sm, fontFamily: fontFamily.sans, color: c.fgMuted, marginBottom: space.s4 },
     input: {
@@ -133,10 +154,18 @@ export function makeDialogStyles(c: Colors) {
       minHeight: target.min,
       marginBottom: space.s6,
     },
-    cardActions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center' },
-    btnGhost: { minHeight: target.min, justifyContent: 'center', paddingHorizontal: space.s5, marginRight: space.s3 },
+    cardActions: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'flex-end',
+      alignItems: 'center',
+      columnGap: space.s3,
+      rowGap: space.s3,
+    },
+    cardActionsStacked: { flexDirection: 'column', alignItems: 'stretch', justifyContent: 'flex-start' },
+    btnGhost: { minHeight: target.min, justifyContent: 'center', alignItems: 'center', paddingHorizontal: space.s5 },
     btnGhostText: { ...ty.base, fontFamily: fontFamily.sans, color: c.fgMuted },
-    btnPrimary: { minHeight: target.min, justifyContent: 'center', backgroundColor: c.inkButton, borderRadius: radius.md, paddingHorizontal: space.s7 },
+    btnPrimary: { minHeight: target.min, justifyContent: 'center', alignItems: 'center', backgroundColor: c.inkButton, borderRadius: radius.md, paddingHorizontal: space.s7 },
     btnPrimaryText: { ...ty.base, fontFamily: fontFamily.sansSemibold, color: c.inkButtonText },
     btnDanger: { backgroundColor: c.dangerBg },
     btnDangerText: { color: c.danger },

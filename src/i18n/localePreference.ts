@@ -100,7 +100,7 @@ function applyPref(p: LocalePref): void {
     return;
   }
   const dict = LOCALES[p];
-  if (dict) setLocaleStrings(dict);
+  if (dict) setLocaleStrings(dict, p);
   else resetToBaseStrings();
 }
 

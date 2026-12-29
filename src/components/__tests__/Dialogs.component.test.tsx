@@ -25,7 +25,7 @@
 
 import React from 'react';
 import { fireEvent, render, screen, userEvent, waitFor } from '@testing-library/react-native';
-import { StyleSheet, View, Text, Pressable } from 'react-native';
+import { Dimensions, StyleSheet, View, Text, Pressable } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 const METRICS = {
@@ -329,10 +329,14 @@ function ConfirmHarness({
   onConfirm,
   confirmLabel,
   destructive,
+  title = 'Delete this list?',
+  message = 'This cannot be undone.',
 }: {
   onConfirm: () => void;
   confirmLabel?: string;
   destructive?: boolean;
+  title?: string;
+  message?: string;
 }) {
   const { open, element } = useConfirm();
   return (
@@ -342,8 +346,8 @@ function ConfirmHarness({
         accessibilityLabel="trigger"
         onPress={() =>
           open({
-            title: 'Delete this list?',
-            message: 'This cannot be undone.',
+            title,
+            message,
             confirmLabel,
             destructive,
             onConfirm,
@@ -428,5 +432,82 @@ describe('useConfirm', () => {
     await user.press(screen.getByRole('button', { name: 'trigger' }));
     await user.press(screen.getByRole('button', { name: 'Remove aisle' }));
     expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+});
+
+// --- Largest text sizes ----------------------------------------------------
+//
+// At the accessibility text sizes the card used to grow taller than the
+// screen with no scroll, and its one-row actions ran off the edge, so nobody
+// could delete or rename anything. The text part now scrolls; the buttons stay
+// outside the scroll, wrap, and stack one per line from 1.5x text.
+
+describe('at the largest text sizes', () => {
+  const window = Dimensions.get('window');
+  const setFontScale = (fontScale: number) =>
+    Dimensions.set({ window: { ...window, width: 390, height: 844, fontScale } });
+  afterEach(() => Dimensions.set({ window }));
+
+  function insideScrollView(node: { type: unknown; parent: unknown } | null): boolean {
+    for (let n = node?.parent as typeof node; n; n = n.parent as typeof node) {
+      // RNTL's host tree: the ScrollView component renders as RCTScrollView.
+      if (n.type === 'RCTScrollView') return true;
+    }
+    return false;
+  }
+
+  const LONG = 'Diese Einkaufsliste und alle ihre Artikel endgültig löschen? '.repeat(4);
+
+  it('scrolls a long confirm and keeps both buttons outside it, stacked', async () => {
+    setFontScale(3.6);
+    const user = userEvent.setup({ delay: 0 });
+    await render(
+      wrap(<ConfirmHarness onConfirm={jest.fn()} title={LONG} message={LONG} confirmLabel="Löschen" destructive />)
+    );
+    await user.press(screen.getByRole('button', { name: 'trigger' }));
+
+    expect(insideScrollView(screen.getByRole('header', { name: LONG }))).toBe(true);
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    const confirm = screen.getByRole('button', { name: 'Löschen' });
+    expect(insideScrollView(cancel)).toBe(false);
+    expect(insideScrollView(confirm)).toBe(false);
+    expect(confirm.parent).toBe(cancel.parent);
+    expect(StyleSheet.flatten(cancel.parent?.props.style).flexDirection).toBe('column');
+  });
+
+  it('keeps the confirm buttons on one wrapping row at normal text size', async () => {
+    setFontScale(1);
+    const user = userEvent.setup({ delay: 0 });
+    await render(wrap(<ConfirmHarness onConfirm={jest.fn()} />));
+    await user.press(screen.getByRole('button', { name: 'trigger' }));
+
+    const actions = StyleSheet.flatten(screen.getByRole('button', { name: 'Cancel' }).parent?.props.style);
+    expect(actions.flexDirection).toBe('row');
+    expect(actions.flexWrap).toBe('wrap');
+  });
+
+  it('scrolls the prompt text but keeps the field and both buttons outside it', async () => {
+    setFontScale(3.6);
+    const user = userEvent.setup({ delay: 0 });
+    await render(wrap(<PromptHarness onSubmit={jest.fn()} initialValue="x" />));
+    await user.press(screen.getByRole('button', { name: 'trigger' }));
+
+    expect(insideScrollView(screen.getByRole('header', { name: 'Rename list' }))).toBe(true);
+    expect(insideScrollView(screen.getByLabelText('Rename list', { includeHiddenElements: true }))).toBe(false);
+    expect(insideScrollView(screen.getByRole('button', { name: 'Cancel' }))).toBe(false);
+    expect(insideScrollView(screen.getByRole('button', { name: 'Save' }))).toBe(false);
+  });
+
+  it('scrolls a long action menu but keeps Cancel outside it', async () => {
+    setFontScale(3.6);
+    const user = userEvent.setup({ delay: 0 });
+    const options = Array.from({ length: 8 }, (_, i) => ({ label: `Option ${i + 1}`, onPress: jest.fn() }));
+    await render(wrap(<MenuHarness title="List options" options={options} />));
+    await user.press(screen.getByRole('button', { name: 'trigger' }));
+
+    for (const { label } of options) {
+      expect(insideScrollView(screen.getByRole('button', { name: label }))).toBe(true);
+    }
+    expect(insideScrollView(screen.getByRole('button', { name: 'Cancel' }))).toBe(false);
   });
 });

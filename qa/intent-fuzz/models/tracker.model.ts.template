@@ -5,11 +5,11 @@
  * domain, fill any «TODO oracle». Runs green against the stock `tracker`
  * archetype. (Import paths below assume that location.)
  *
- * WHAT IT DOES. Drives the REAL `useEntriesStore` (fresh module per run,
- * persistence mocked → hermetic) through random log/delete stories, and after
- * every command asserts the numbers a person reads match an INDEPENDENT
- * hand-computed replay of the story — the oracle is the reference computation,
- * never the code under test:
+ * WHAT IT DOES. Drives the REAL `useEntriesStore` (loaded once and reset to
+ * its initial state every run, persistence mocked → hermetic) through random
+ * log/delete stories, and after every command asserts the numbers a person
+ * reads match an INDEPENDENT hand-computed replay of the story — the oracle is
+ * the reference computation, never the code under test:
  *
  *   I-TOTAL   summarize(store).total  == Σ of the values still logged.
  *   I-COUNT   summarize(store).count  == how many are still logged.
@@ -23,11 +23,11 @@ import fc from 'fast-check';
 import { runIntentFuzz, intent } from '../../../qa/intent-fuzz/harness';
 import { replayRegressions } from '../../../qa/intent-fuzz/replay';
 
-jest.mock('../../storage/kv', () => ({ putTombstone: jest.fn(async () => {}) }));
+jest.mock('../../storage/kv', () => ({ putTombstone: async () => {} }));
 jest.mock('../db', () => ({
-  loadAllEntries: jest.fn(async () => []),
-  saveEntry: jest.fn(async () => {}),
-  deleteEntryFromDb: jest.fn(async () => {}),
+  loadAllEntries: async () => [],
+  saveEntry: async () => {},
+  deleteEntryFromDb: async () => {},
 }));
 jest.mock('../../qa/qaMode', () => ({ QA_MODE: false }));
 jest.mock('../../qa/fixtures', () => ({ qaEntries: () => [] }));
@@ -90,12 +90,25 @@ const commands: fc.Arbitrary<fc.Command<Model, Real>>[] = [
   fc.nat({ max: 1000 }).map((p) => new DeleteEntry(p)),
 ];
 
+let sharedStore: Store | null = null;
+function loadStore(): Store {
+  if (!sharedStore) {
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      sharedStore = require('../entries').useEntriesStore;
+    });
+  }
+  return sharedStore!;
+}
+
+/**
+ * One REAL store per test file, reset to its initial state each run. A fresh
+ * module registry per run keeps every run's store alive and the nightly
+ * 2000-run profile runs out of memory (packing-list cb119f4).
+ */
 function setup(): { model: Model; real: Real } {
-  let store!: Store;
-  jest.isolateModules(() => {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    store = require('../entries').useEntriesStore;
-  });
+  const store = loadStore();
+  store.setState(store.getInitialState(), true);
   return { model: { values: new Map() }, real: { store } };
 }
 

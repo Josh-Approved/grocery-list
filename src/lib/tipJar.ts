@@ -72,7 +72,15 @@ export function isStoreKnownUnavailable(): boolean {
   return storeReachable === false;
 }
 
+let openJars = 0;
+/** Somebody is looking at the tip jar, so it finishes its own tips. */
+export const isTipJarOpen = (): boolean => openJars > 0;
+
 export function useTipJar(productIds: readonly string[]): UseTipJar {
+  useEffect(() => {
+    openJars++;
+    return () => void openJars--;
+  }, []);
   const [status, setStatus] = useState<TipStatus>(() =>
     storeReachable === false ? 'unavailable' : 'connecting'
   );
@@ -82,6 +90,9 @@ export function useTipJar(productIds: readonly string[]): UseTipJar {
   const { connected, products, fetchProducts, requestPurchase, finishTransaction } =
     useIAP({
       onPurchaseSuccess: async (purchase: Purchase) => {
+        // The store reports every purchase to everyone who listens. Anything
+        // that isn't a tip belongs to another part of the app.
+        if (!productIds.includes(purchase.productId)) return;
         // Finish as consumable so the tip can be given again. We don't gate any
         // feature on this, so there's nothing to verify server-side.
         try {

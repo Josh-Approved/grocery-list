@@ -1,6 +1,9 @@
 {
   "expo": {
     "name": "Known Bad",
-    "slug": "known-bad-fixture"
+    "slug": "known-bad-fixture",
+    "updates": {
+      "url": "https://u.expo.dev/known-bad"
+    }
   }
 }

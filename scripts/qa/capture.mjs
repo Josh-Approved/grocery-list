@@ -257,6 +257,8 @@ function iosPrepare(artifact) {
     `[ -z "$UDID" ] && UDID=$(xcrun simctl create ${simName} ${JSON.stringify(device)}); ` +
     `for u in $(xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}'); do [ "$u" != "$UDID" ] && xcrun simctl shutdown "$u" 2>/dev/null; done; ` +
     `xcrun simctl boot "$UDID" 2>/dev/null; xcrun simctl bootstatus "$UDID" -b; ` +
+    // Apple's "slide to type" tip covers a new simulator's keyboard and swallows typing.
+    `xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true; ` +
     `xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3; ` +
     `echo "$UDID" > ${JSON.stringify(path.join(appDir, 'qa', 'captures', `.udid-${storeKey}`))}`]);
   run('install — app on simulator', 'bash', ['-lc',

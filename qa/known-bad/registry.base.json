@@ -173,6 +173,27 @@
       "fixture": "canonical",
       "rule": "a11y/reduced-motion-guarded",
       "why": "Bad.tsx renders <Modal animationType=\"slide\"> as a literal — must FAIL (a literal always animates, so the OS Reduce Motion setting does nothing)."
+    },
+    {
+      "gate": "updates/over-the-air-on",
+      "kind": "canonical-rule",
+      "fixture": "canonical",
+      "rule": "updates/over-the-air-on",
+      "why": "app.json has an update address but no runtimeVersion policy, and there is no production channel. Must FAIL (the app could not safely receive an update over the air)."
+    },
+    {
+      "gate": "privacy/facts-disclosed",
+      "kind": "canonical-rule",
+      "fixture": "canonical",
+      "rule": "privacy/facts-disclosed",
+      "why": "app.json turns on the update check and PRIVACY.md never mentions it. Must FAIL (the page leaves out something the app does)."
+    },
+    {
+      "gate": "privacy/promises-kept",
+      "kind": "canonical-rule",
+      "fixture": "canonical",
+      "rule": "privacy/promises-kept",
+      "why": "PRIVACY.md says there is no telemetry while the update check is on. Must FAIL (a promise the code rules out)."
     }
   ]
 }

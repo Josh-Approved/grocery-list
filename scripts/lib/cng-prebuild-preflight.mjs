@@ -34,6 +34,8 @@
  * worse than stopping. `--park` is the one-command remedy, and it MOVES the tree
  * out of the repo (to ~/.ja-prebuild-leftovers/) rather than deleting it, so a
  * future e2e run can move one back instead of paying for another prebuild.
+ * scripts/disk-hygiene.mjs deletes a parked tree 30 days after it was parked,
+ * going by the date in its name, so keep parkPathFor's naming in step with it.
  * Renaming in place does not work: .gitignore pins the exact paths `/ios` and
  * `/android`, so a renamed leftover shows up as untracked noise.
  *

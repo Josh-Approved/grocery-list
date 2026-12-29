@@ -26,7 +26,7 @@
  */
 
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join, resolve, relative, dirname } from 'node:path';
+import { basename, join, resolve, relative, dirname } from 'node:path';
 import { execSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
@@ -3901,7 +3901,140 @@ const ruleNightlyQaModeNotLeaked = () => {
   return pass(id, 'Nightly JS steps pin EXPO_PUBLIC_QA_MODE off (unit tests never run in capture mode)');
 };
 
+// ---------- rules: the privacy page against the code ----------
+//
+// WHY. A privacy page was written once and the app kept growing: an update check, a
+// QR scanner, relays for sharing. Nobody lied, and the page still ended up wrong.
+// So: each thing the code does that a person would want to know (a FACT) must be on
+// PRIVACY.md, and no page may promise something a fact rules out.
+//
+// Facts come only from things that are certain from the code: a setting, or a package
+// the app both depends on and uses. A page is judged paragraph by paragraph, so
+// "Expo" in one place and "internet address" in another don't add up to a disclosure.
+const PRIVACY_FACTS = [
+  { key: 'updates', short: 'Expo is contacted at every start, with an ID and maybe an error message', says: 'the app asks Expo for updates each time it starts, with a random ID for this copy of the app, the phone\'s internet address, and the last start-up error if there was one',
+    found: ({ config, uses }) => Boolean(config?.updates?.url) && config.updates.enabled !== false && config.updates.checkAutomatically !== 'NEVER' && uses('expo-updates', { imported: false }),
+    told: [['Expo', /\bExpo\b/], ['a random ID', /\b(ID|identifier)\b/i], ['the internet address', /internet address|\bIP\b/i], ['the error message', /\b(error|crash)/i]] },
+  { key: 'scanner', short: "Google's barcode reader reports to Google", says: 'on Android, scanning a code uses Google\'s barcode reader, which reports to Google how it is working',
+    found: ({ code, uses }) => uses('expo-camera') && /barcodeScannerSettings|onBarcodeScanned/.test(code),
+    told: [['Google', /\bGoogle\b/], ['scanning', /\b(scan|barcode|QR)/i]] },
+  { key: 'relays', short: 'the relays can see internet addresses', says: 'sharing goes through relay servers, which can see the phone\'s internet address',
+    found: ({ code }) => /['"`]wss:\/\//.test(code),
+    told: [['relays or servers', /\b(relay|server)s?\b/i], ['the internet address', /internet address|\bIP\b/i]] },
+  { key: 'export', short: 'the app can save a file', says: 'the app can save a file with the person\'s data in it',
+    found: ({ uses }) => uses('expo-sharing'),
+    told: [['the exported file', /\b(export|back ?up|save)\w*\b[^.]*\bfile\b|\bfile\b[^.]*\bexport/i]] },
+  { key: 'contacts', short: 'the app can read a contact', says: 'the app can read a contact',
+    found: ({ uses }) => uses('expo-contacts'),
+    told: [['contacts', /\bcontacts?\b/i]] },
+  { key: 'tips', short: 'Apple or Google handle tips', says: 'tips are handled by Apple or Google',
+    found: ({ uses }) => uses('expo-iap') || uses('react-native-iap'),
+    told: [['tips or purchases', /\b(tips?|purchase|payment)\b/i], ['Apple or Google', /\b(Apple|Google)\b/]] },
+  { key: 'feedback', short: 'feedback emails arrive with an address and a log', says: 'a feedback email is written for the person, and can carry a log from the app',
+    found: ({ code, uses }) => uses('expo-mail-composer') && /attachments\s*:/.test(code),
+    told: [['the log in a feedback email', /\blog\b/i], ['feedback', /\b(feedback|bug|email)/i]] },
+  { key: 'requests', short: 'it asks a website for something', says: 'the extension asks a website for something',
+    found: ({ surface: s, code }) => s === 'chrome-extension' && /\bfetch\s*\(|XMLHttpRequest/.test(code),
+    told: [['what it asks for', /\b(fetch|request|ask)(es|s|ed)?\b[^.]*\b(from|YouTube|site|server)/i]] },
+];
+
+/** Promises, and the facts that make each one untrue. */
+const PRIVACY_PROMISES = [
+  { re: /\bno telemetry\b/i, broken: ['updates', 'scanner'] },
+  { re: /\bno (crash|error) report(s|ing)\b/i, broken: ['updates'] },
+  { re: /\bno install pings?\b/i, broken: ['updates'] },
+  { re: /\bno third[- ]party (sharing|services?|SDKs?)\b/i, broken: ['updates', 'scanner', 'relays'] },
+  { re: /\bcarr(y|ies) no (information|identifier|ID)\b/i, broken: ['updates'] },
+  { re: /\b(makes|there are) no network (requests?|calls?)\b/i, broken: ['updates', 'relays', 'requests'] },
+  { re: /\bnothing (ever )?leaves (your|the|this) (phone|device|browser)\b(?! (until|unless))/i, broken: ['updates', 'relays', 'scanner'] },
+  { re: /\bnever anything about you\b/i, broken: ['updates', 'relays'] },
+  { re: /\bonly (ever )?sees? (scrambled|encrypted)|\bsees? only (scrambled|encrypted|ciphertext)/i, broken: ['relays'] },
+  { re: /\bonly leaves? (your|the) (phone|device) when you export\b/i, broken: ['relays'] },
+  { re: /\bwe hold nothing\b/i, broken: ['feedback'] },
+  { re: /^\s*network: 'None'/m, broken: ['updates', 'relays', 'requests'], says: "network: 'None'" },
+];
+
+const privacyParagraphs = (text) => text.split(/\n\s*\n|\n(?=\s*[-*] )/);
+/** Facts the page leaves out → ["<fact> (missing: …)"]. Pure. */
+const undisclosedFacts = (keys, page) => PRIVACY_FACTS.filter((f) => keys.includes(f.key)).map((f) => {
+  const gaps = privacyParagraphs(page).map((p) => f.told.filter(([, re]) => !re.test(p)).map(([n]) => n)).sort((a, b) => a.length - b.length)[0] ?? f.told.map(([n]) => n);
+  return gaps.length ? `${f.says} (missing: ${gaps.join(', ')})` : null;
+}).filter(Boolean);
+/** Promises on one page that the facts rule out. Pure. */
+const brokenPromises = (keys, text) => PRIVACY_PROMISES.map((p) => {
+  const hit = p.re.exec(text), why = p.broken.find((k) => keys.includes(k));
+  return hit && why ? `"${(p.says ?? hit[0]).trim()}", but ${PRIVACY_FACTS.find((f) => f.key === why).short}` : null;
+}).filter(Boolean);
+
+function privacyFacts() {
+  const files = surface === 'chrome-extension' ? readdirSync(appDir).filter((f) => f.endsWith('.js')).map((f) => join(appDir, f)) : srcSourceFiles();
+  const code = files.map((f) => stripComments(readText(f) || '')).join('\n');
+  const deps = readJson(join(appDir, 'package.json'))?.dependencies ?? {};
+  const uses = (name, { imported = true } = {}) => name in deps && (!imported || new RegExp(`['"]${name}['"/]`).test(code));
+  return PRIVACY_FACTS.filter((f) => f.found({ config: readJson(join(appDir, 'app.json'))?.expo, code, uses, surface })).map((f) => f.key);
+}
+
+/** Every page that says something about this app: its own, its store text, and the studio site's entry. */
+function privacyPages() {
+  const studio = process.env.JA_STUDIO_ROOT || join(appDir, '..');
+  const pages = ['PRIVACY.md', 'README.md', 'landing/index.html', 'privacy.json'].map((n) => [n, readText(join(appDir, n))]);
+  const repo = (process.env.JA_APP_NAME || basename(appDir));
+  pages.push(['STORE_LISTING.md', readText(join(appDir, 'STORE_LISTING.md')) ?? readText(join(studio, 'josh-approved-factory', 'app-context', repo, 'STORE_LISTING.md'))]);
+  const catalog = readText(join(studio, 'joshapproved-web', 'src', 'data', 'catalog.ts')) ?? '';
+  const entry = catalog.split(/\n(?= {4}slug: )/).find((e) => new RegExp(`github: '[^']*/${repo}'`).test(e));
+  if (entry) {
+    pages.push(['joshapproved.com (catalog.ts)', entry]);
+    const slug = /slug: '([^']+)'/.exec(entry)?.[1];
+    const faq = readText(join(studio, 'joshapproved-web', 'src', 'data', 'appContent.ts')) ?? '';
+    pages.push(['joshapproved.com (appContent.ts)', new RegExp(`\\n {2}'${slug}': \\[\\n([\\s\\S]*?)\\n {2}\\]`).exec(faq)?.[1]]);
+  }
+  return pages.filter(([, t]) => t);
+}
+
+const rulePrivacyFacts = () => {
+  const page = readText(join(appDir, 'PRIVACY.md'));
+  if (surface === 'unknown' || page == null) return skip('privacy/facts-disclosed', 'No app or no PRIVACY.md here');
+  const keys = privacyFacts();
+  const missing = undisclosedFacts(keys, page);
+  const broken = privacyPages().flatMap(([name, text]) => brokenPromises(keys, text).map((b) => `${name}: ${b}`));
+  return [
+    missing.length ? fail('privacy/facts-disclosed', 'PRIVACY.md leaves out something the app does', missing) : pass('privacy/facts-disclosed', `PRIVACY.md covers everything the code shows (${keys.join(', ') || 'nothing to disclose'})`),
+    broken.length ? fail('privacy/promises-kept', 'A page promises something the app does not keep', broken) : pass('privacy/promises-kept', 'No page promises something the code rules out'),
+  ];
+};
+
+// ---------- rule: updates/over-the-air-on ----------
+//
+// WHY. In December 2026 updates over the air were switched off in five apps after a
+// question Josh never answered. He wants them kept (2026-12-27): they put a fix on
+// people's phones without waiting for a store, and a build that ships with them off
+// can only get them back through another store release.
+/** What stops this app from receiving an update over the air → string[]. Pure. */
+const overTheAirGaps = ({ expo, eas, deps }) => {
+  const u = expo?.updates ?? {}, rv = expo?.runtimeVersion;
+  return [
+    !('expo-updates' in deps) && 'package.json has no expo-updates',
+    !u.url && 'app.json has no updates.url',
+    u.enabled === false && 'app.json switches updates off (updates.enabled: false)',
+    u.checkAutomatically === 'NEVER' && 'app.json never checks (updates.checkAutomatically: NEVER)',
+    !eas?.build?.production?.channel && 'eas.json gives the production build no channel',
+    // A fixed runtime version sends new code to old builds that may lack the native parts it needs.
+    !(rv && typeof rv === 'object' && ['appVersion', 'fingerprint'].includes(rv.policy)) && 'app.json needs runtimeVersion { policy: "appVersion" }, so an update reaches only the version it was made for',
+  ].filter(Boolean);
+};
+const ruleOverTheAirOn = () => {
+  const id = 'updates/over-the-air-on';
+  const expo = readJson(join(appDir, 'app.json'))?.expo, pkg = readJson(join(appDir, 'package.json'));
+  if (!expo || !pkg?.dependencies?.expo) return skip(id, 'Not an Expo app');
+  const gaps = overTheAirGaps({ expo, eas: readJson(join(appDir, 'eas.json')), deps: pkg.dependencies });
+  if (!gaps.length) return pass(id, 'The app can receive updates over the air');
+  // An app that never had them set up and is not in a store yet is told, not stopped.
+  return (expo.updates ? fail : warn)(id, 'The app cannot receive updates over the air. Only Josh can decide that', gaps);
+};
+
 const CANONICAL_RULES = [
+  rulePrivacyFacts,
+  ruleOverTheAirOn,
   ruleNightlyQaModeNotLeaked,
   ruleLicense,
   rulePrivacy,
@@ -4009,6 +4142,28 @@ const sym = {
 function runSelfTest() {
   let failed = 0;
   const assert = (cond, msg) => { if (!cond) { failed++; console.error(`  ✗ ${msg}`); } else console.log(`  ✓ ${msg}`); };
+
+  // updates/over-the-air-on (2026-12)
+  {
+    const good = { expo: { updates: { url: 'https://u.expo.dev/x' }, runtimeVersion: { policy: 'appVersion' } }, eas: { build: { production: { channel: 'production' } } }, deps: { 'expo-updates': '1' } };
+    assert(overTheAirGaps(good).length === 0, 'over-the-air-on: a wired app passes');
+    assert(overTheAirGaps({ ...good, expo: { ...good.expo, updates: { ...good.expo.updates, enabled: false } } }).length === 1, 'over-the-air-on: switched off is flagged');
+    assert(overTheAirGaps({ ...good, expo: { ...good.expo, runtimeVersion: '1.0.0' } }).length === 1, 'over-the-air-on: a fixed runtime version is flagged');
+    assert(overTheAirGaps({ ...good, eas: {} }).length === 1, 'over-the-air-on: no channel is flagged');
+  }
+  // privacy/facts-disclosed + privacy/promises-kept (2026-12)
+  {
+    const all = PRIVACY_FACTS.map((f) => f.key);
+    const honest = "Expo, every time the app starts. Expo gets your internet address and a random ID, and the error message if the app failed to start.";
+    assert(undisclosedFacts(['updates'], 'There are no accounts.').length === 1, 'facts-disclosed: an update check the page never mentions is flagged');
+    assert(undisclosedFacts(['updates'], honest).length === 0, 'facts-disclosed: a full disclosure clears it');
+    assert(/a random ID/.test(undisclosedFacts(['updates'], honest.replace(' and a random ID', ''))[0]), 'facts-disclosed: leaving out the ID is flagged, and named');
+    assert(undisclosedFacts(['relays'], 'The relays pass it on.\n\nExpo sees your internet address.').length === 1, 'facts-disclosed: words from two paragraphs do not add up to a disclosure');
+    assert(undisclosedFacts([], '').length === 0, 'facts-disclosed: an app that does none of it owes nothing');
+    assert(brokenPromises(['updates'], 'There is no telemetry of any kind.').length === 1, 'promises-kept: "no telemetry" with an update check is flagged');
+    assert(brokenPromises([], 'There is no telemetry of any kind.').length === 0, 'promises-kept: the same words are fine when nothing breaks them');
+    assert(brokenPromises(all, 'No ads, no tracking, no analytics, no accounts. Nothing leaves your device until you send it.').length === 0, 'promises-kept: the studio\'s everyday claims are not flagged');
+  }
 
   // ux/list-footer-pinned (home-maintenance 2026-11-29)
   {

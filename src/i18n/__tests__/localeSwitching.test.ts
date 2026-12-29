@@ -28,6 +28,7 @@ import {
   setLocaleStrings,
   resetToBaseStrings,
   applyDeviceLocale,
+  formatDate,
   CANONICAL_LOCALES,
 } from '../index';
 import { LOCALES } from '../locales';
@@ -68,6 +69,18 @@ describe('i18n language switching', () => {
     // applyDeviceLocale must reset to the English base — not keep German.
     applyDeviceLocale();
     expect(t('common.cancel')).toBe('Cancel');
+  });
+});
+
+describe('dates go by the language chosen in the app', () => {
+  afterEach(() => applyDeviceLocale());
+  const day = new Date(2027, 4, 3, 12);
+
+  it('German words, German date, and back to English', () => {
+    setLocaleStrings((LOCALES as Record<string, never>).de ?? ({} as never), 'de');
+    expect(formatDate(day)).toBe(new Intl.DateTimeFormat('de', { year: 'numeric', month: 'short', day: 'numeric' }).format(day));
+    resetToBaseStrings();
+    expect(formatDate(day)).toMatch(/May/);
   });
 });
 

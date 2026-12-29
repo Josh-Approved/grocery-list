@@ -6,8 +6,8 @@
  * runs green against the stock `list` archetype store. (Import paths below
  * assume that location — retarget them if you put the test elsewhere.)
  *
- * WHAT IT DOES. Drives the REAL `useListsStore` (a fresh module instance per
- * run via jest.isolateModules, persistence mocked so it stays hermetic —
+ * WHAT IT DOES. Drives the REAL `useListsStore` (loaded once and reset to its
+ * initial state every run, persistence mocked so it stays hermetic —
  * Google's "small" test: no disk, no network, no real timers) through random
  * user stories, and after every command asserts INTENT — what a person expects,
  * not "the state converged":
@@ -28,11 +28,11 @@ import { runIntentFuzz, intent } from '../../../qa/intent-fuzz/harness';
 import { replayRegressions } from '../../../qa/intent-fuzz/replay';
 
 // Hermetic: mock everything the store touches beyond pure JS.
-jest.mock('../../storage/kv', () => ({ putTombstone: jest.fn(async () => {}) }));
+jest.mock('../../storage/kv', () => ({ putTombstone: async () => {} }));
 jest.mock('../db', () => ({
-  loadAllLists: jest.fn(async () => []),
-  saveList: jest.fn(async () => {}),
-  deleteListFromDb: jest.fn(async () => {}),
+  loadAllLists: async () => [],
+  saveList: async () => {},
+  deleteListFromDb: async () => {},
 }));
 jest.mock('../../qa/qaMode', () => ({ QA_MODE: false }));
 jest.mock('../../qa/fixtures', () => ({ qaLists: () => [] }));
@@ -120,13 +120,25 @@ const commands: fc.Arbitrary<fc.Command<Model, Real>>[] = [
   fc.constantFrom(...NAMES).map((n) => new DeleteItem(n)),
 ];
 
-/** A fresh REAL store per run (isolateModules re-instantiates the singleton). */
+let sharedStore: Store | null = null;
+function loadStore(): Store {
+  if (!sharedStore) {
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      sharedStore = require('../lists').useListsStore;
+    });
+  }
+  return sharedStore!;
+}
+
+/**
+ * One REAL store per test file, reset to its initial state each run. A fresh
+ * module registry per run keeps every run's store alive and the nightly
+ * 2000-run profile runs out of memory (packing-list cb119f4).
+ */
 function setup(): { model: Model; real: Real } {
-  let store!: Store;
-  jest.isolateModules(() => {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    store = require('../lists').useListsStore;
-  });
+  const store = loadStore();
+  store.setState(store.getInitialState(), true);
   const listId = store.getState().createList('Fuzz list');
   return { model: { names: new Map() }, real: { store, listId } };
 }

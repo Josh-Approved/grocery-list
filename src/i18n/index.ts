@@ -58,6 +58,8 @@ function baseStrings(): Dict {
 }
 
 let active: Dict = baseStrings();
+/** The language the app's words are in, for dates and numbers. */
+let language = 'en';
 
 /** Drop every locale overlay and return the active dictionary to English.
  *  This is what makes "English" (and System on an English phone) a real
@@ -66,12 +68,14 @@ let active: Dict = baseStrings();
  *  old language sticks on screen. */
 export function resetToBaseStrings(): void {
   active = baseStrings();
+  language = 'en';
 }
 
 /** Replace the active dictionary (locale switch). Keeps SHELL+APP as the
  *  English base and overlays the locale's translations on top. */
-export function setLocaleStrings(localeDict: Dict): void {
+export function setLocaleStrings(localeDict: Dict, locale = getLocale()): void {
   active = deepMerge(baseStrings(), localeDict);
+  language = locale;
 }
 
 /**
@@ -104,7 +108,7 @@ export function applyDeviceLocale(): void {
   try {
     const match = pickLocale(getLocale(), Object.keys(LOCALES));
     if (match && LOCALES[match]) {
-      active = deepMerge(baseStrings(), LOCALES[match] as Dict);
+      setLocaleStrings(LOCALES[match] as Dict, match);
     }
   } catch {
     /* keep English base */
@@ -143,10 +147,18 @@ export function getLocale(): string {
   }
 }
 
+/** Dates and numbers go by the app's language, which may not be the phone's. The
+ *  phone's own region stays where the language is the same ("en-GB"). */
+export function formatLocale(): string {
+  const phone = getLocale();
+  const primary = (tag: string) => tag.split(/[-_]/)[0].toLowerCase();
+  return primary(phone) === primary(language) ? phone : language;
+}
+
 export function formatDate(
   value: Date | number,
   opts: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'short', day: 'numeric' },
-  locale = getLocale()
+  locale = formatLocale()
 ): string {
   try {
     return new Intl.DateTimeFormat(locale, opts).format(value);
@@ -158,7 +170,7 @@ export function formatDate(
 export function formatNumber(
   value: number,
   opts: Intl.NumberFormatOptions = {},
-  locale = getLocale()
+  locale = formatLocale()
 ): string {
   try {
     return new Intl.NumberFormat(locale, opts).format(value);
@@ -172,7 +184,7 @@ export function formatNumber(
 export function formatCurrency(
   amount: number,
   currency: string,
-  locale = getLocale()
+  locale = formatLocale()
 ): string {
   try {
     return new Intl.NumberFormat(locale, { style: 'currency', currency }).format(amount);

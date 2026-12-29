@@ -22,13 +22,14 @@
  */
 
 import React, { useCallback, useState } from 'react';
-import { Modal, View, Text, Pressable, TextInput, KeyboardAvoidingView, Platform } from 'react-native';
+import { Modal, View, Text, Pressable, TextInput, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
 import { useTheme } from '../theme';
 import { t } from '../i18n';
 import {
   makeDialogStyles as makeStyles,
   useReducedMotion,
   useSheetBottom,
+  useDialogFrame,
   type ActionOption,
   type MenuState,
   type PromptConfig,
@@ -51,6 +52,7 @@ export function useActionMenu(): {
   const { c } = useTheme();
   const s = makeStyles(c);
   const sheetBottom = useSheetBottom();
+  const { padTop } = useDialogFrame();
   const reduced = useReducedMotion();
   const [state, setState] = useState<MenuState>({ visible: false, options: [] });
 
@@ -81,7 +83,7 @@ export function useActionMenu(): {
       onRequestClose={close}
     >
       <Pressable
-        style={s.sheetOverlay}
+        style={[s.sheetOverlay, { paddingTop: padTop }]}
         onPress={close}
         accessibilityRole="button"
         accessibilityLabel={t('common.closeMenu')}
@@ -90,24 +92,26 @@ export function useActionMenu(): {
           style={[s.sheet, { paddingBottom: sheetBottom }]}
           onPress={(e) => e.stopPropagation()}
         >
-          {state.title ? (
-            <Text style={s.sheetTitle} accessibilityRole="header">
-              {state.title}
-            </Text>
-          ) : null}
-          {state.options.map((opt, i) => (
-            <Pressable
-              key={`${opt.label}-${i}`}
-              style={({ pressed }) => [s.sheetRow, pressed && s.pressed]}
-              onPress={() => choose(opt)}
-              accessibilityRole="button"
-              accessibilityLabel={opt.label}
-            >
-              <Text style={[s.sheetRowText, opt.destructive && s.sheetRowDanger]}>
-                {opt.label}
+          <ScrollView style={s.sheetScroll} bounces={false}>
+            {state.title ? (
+              <Text style={s.sheetTitle} accessibilityRole="header">
+                {state.title}
               </Text>
-            </Pressable>
-          ))}
+            ) : null}
+            {state.options.map((opt, i) => (
+              <Pressable
+                key={`${opt.label}-${i}`}
+                style={({ pressed }) => [s.sheetRow, pressed && s.pressed]}
+                onPress={() => choose(opt)}
+                accessibilityRole="button"
+                accessibilityLabel={opt.label}
+              >
+                <Text style={[s.sheetRowText, opt.destructive && s.sheetRowDanger]}>
+                  {opt.label}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
           <Pressable
             style={({ pressed }) => [s.sheetCancel, pressed && s.pressed]}
             onPress={close}
@@ -134,6 +138,7 @@ export function usePrompt(): {
 } {
   const { c } = useTheme();
   const s = makeStyles(c);
+  const { stacked, padTop, padBottom } = useDialogFrame();
   const reduced = useReducedMotion();
   const [state, setState] = useState<PromptState>({
     visible: false,
@@ -170,12 +175,14 @@ export function usePrompt(): {
             word (a11y/distinct-accessible-name), and a Pressable is an
             accessibility element by default, which on iOS hides everything
             inside it. The in-card Cancel and the back gesture still close. */}
-        <Pressable style={s.centerOverlay} onPress={close} accessible={false} testID="dialog-scrim">
+        <Pressable style={[s.centerOverlay, { paddingTop: padTop, paddingBottom: padBottom }]} onPress={close} accessible={false} testID="dialog-scrim">
           <Pressable style={s.card} onPress={(e) => e.stopPropagation()} accessible={false}>
-            <Text style={s.cardTitle} accessibilityRole="header">
-              {state.title}
-            </Text>
-            {state.message ? <Text style={s.cardMessage}>{state.message}</Text> : null}
+            <ScrollView style={s.cardScroll} bounces={false} keyboardShouldPersistTaps="handled">
+              <Text style={s.cardTitle} accessibilityRole="header">
+                {state.title}
+              </Text>
+              {state.message ? <Text style={s.cardMessage}>{state.message}</Text> : null}
+            </ScrollView>
             <TextInput
               style={s.input}
               value={state.value}
@@ -190,7 +197,7 @@ export function usePrompt(): {
               onSubmitEditing={submit}
               accessibilityLabel={state.title}
             />
-            <View style={s.cardActions}>
+            <View style={[s.cardActions, stacked && s.cardActionsStacked]}>
               <Pressable
                 style={({ pressed }) => [s.btnGhost, pressed && s.pressed]}
                 onPress={close}
@@ -234,6 +241,7 @@ export function useConfirm(): {
 } {
   const { c } = useTheme();
   const s = makeStyles(c);
+  const { stacked, padTop, padBottom } = useDialogFrame();
   const reduced = useReducedMotion();
   const [state, setState] = useState<ConfirmState>({ visible: false, title: '', onConfirm: () => {} });
 
@@ -253,13 +261,15 @@ export function useConfirm(): {
       onRequestClose={close}
     >
       {/* Not a named control — see usePrompt. */}
-      <Pressable style={s.centerOverlay} onPress={close} accessible={false} testID="dialog-scrim">
+      <Pressable style={[s.centerOverlay, { paddingTop: padTop, paddingBottom: padBottom }]} onPress={close} accessible={false} testID="dialog-scrim">
         <Pressable style={s.card} onPress={(e) => e.stopPropagation()} accessible={false}>
-          <Text style={s.cardTitle} accessibilityRole="header">
-            {state.title}
-          </Text>
-          {state.message ? <Text style={s.cardMessage}>{state.message}</Text> : null}
-          <View style={s.cardActions}>
+          <ScrollView style={s.cardScroll} bounces={false} keyboardShouldPersistTaps="handled">
+            <Text style={s.cardTitle} accessibilityRole="header">
+              {state.title}
+            </Text>
+            {state.message ? <Text style={s.cardMessage}>{state.message}</Text> : null}
+          </ScrollView>
+          <View style={[s.cardActions, stacked && s.cardActionsStacked]}>
             <Pressable
               style={({ pressed }) => [s.btnGhost, pressed && s.pressed]}
               onPress={close}

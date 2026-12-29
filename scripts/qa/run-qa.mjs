@@ -495,7 +495,13 @@ function runEngagement(profile) {
   return { status: 'pass' };
 }
 
-// ---------- Lint: qa-canonical testing tiers ----------
+// ---------- Lint: the qa-canonical rules that hold a release ----------
+// Pure core (self-tested). Testing, flow, security and privacy rules block; the
+// rest are reported by the linter itself.
+function lintTierVerdict(results) {
+  const rules = (results || []).filter((r) => /^(test|flows|security|privacy)\//.test(r.id)).map((r) => ({ id: r.id, severity: r.severity }));
+  return { status: rules.some((r) => r.severity === 'fail') ? 'fail' : 'pass', rules };
+}
 function runLintTiers() {
   const canon = path.join(appDir, 'scripts', 'qa-canonical.mjs');
   if (!exists(canon)) return { status: 'skip', reason: 'no scripts/qa-canonical.mjs' };
@@ -505,10 +511,7 @@ function runLintTiers() {
   } catch (e) { out = e.stdout || ''; }
   const parsed = (() => { try { return JSON.parse(out); } catch { return null; } })();
   if (!parsed) return { status: 'error', reason: 'could not parse qa-canonical output' };
-  const tierRules = (parsed.results || []).filter((r) => /^(test\/|flows\/)/.test(r.id))
-    .map((r) => ({ id: r.id, severity: r.severity }));
-  const anyFail = tierRules.some((r) => r.severity === 'fail');
-  return { status: anyFail ? 'fail' : 'pass', rules: tierRules };
+  return lintTierVerdict(parsed.results);
 }
 
 // ---------- assemble ----------
@@ -527,7 +530,7 @@ const engagement = runEngagement(profile);
 // Gate: a tier that ERRORs or FAILs blocks; SKIP/PASS are fine.
 const unitOk = unit.status === 'pass' || unit.status === 'skip';
 const flowFailed = flow.status === 'fail';
-const lintFailed = lint.status === 'fail';
+const lintFailed = lint.status === 'fail' || lint.status === 'error'; // rules that could not be read are not rules that passed
 const matrixFailed = matrix.status === 'fail';
 const twoDeviceFailed = twoDevice.status === 'fail';
 const upgradeFailed = upgrade.status === 'fail';
@@ -650,5 +653,7 @@ function selfTest() {
     'portable upgrade: a FRESH recorded loss still blocks when enforced');
   assert(portableUpgradeVerdict({ platforms: { ios: pe(true, 'H'), android: pe(true, 'H') } }, null, true).status === 'skip',
     'portable upgrade: unknown current source hash -> nothing is fresh -> skip');
-  console.log('run-qa self-test (matrix freshness + engagement ship gate + upgrade parity + portable verdict): 26/26 OK');
+  for (const id of ['security/x', 'privacy/x', 'test/x', 'flows/x']) assert(lintTierVerdict([{ id: 'repo/y', severity: 'pass' }, { id, severity: 'fail' }]).status === 'fail', `a failing ${id} rule holds the release`);
+  assert(lintTierVerdict([{ id: 'security/x', severity: 'warn' }, { id: 'store/x', severity: 'fail' }]).status === 'pass', 'a warning, or a rule another gate owns, does not');
+  console.log('run-qa self-test (matrix freshness + engagement ship gate + upgrade parity + portable verdict + blocking rules): 31/31 OK');
 }
