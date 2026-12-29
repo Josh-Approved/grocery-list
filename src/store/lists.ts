@@ -24,6 +24,13 @@ import {
   pruneTombstones,
   visibleItems,
 } from '../data/list';
+import {
+  readDeletions,
+  rememberDropped,
+  withRemembered,
+  writeDeletions,
+  type Deletions,
+} from '../data/deletions';
 import { isBuiltinCategory, type Category } from '../data/categories';
 import { makeId } from '../lib/id';
 import { canSyncWith, isValidShareSecret, makeShareIdentity } from '../sync/share';
@@ -191,6 +198,25 @@ function persist(list: GroceryList): void {
   });
 }
 
+/** What was deleted here and is no longer marked in the list, by list id. */
+let deletions = new Map<string, Deletions>();
+
+function saveDeletions(): void {
+  setSyncMeta('deletions', writeDeletions(deletions)).catch(() => {});
+}
+
+/** Drop a list's old deletion markers, remembering what they said. */
+function pruneAndRemember(list: GroceryList, now: number): GroceryList {
+  const pruned = pruneTombstones(list, now);
+  const known = deletions.get(list.id) ?? {};
+  const next = rememberDropped(known, list, pruned);
+  if (next !== known) {
+    deletions.set(list.id, next);
+    saveDeletions();
+  }
+  return pruned;
+}
+
 /** One saved list, checked and tidied. Null when it can't be read. */
 function readSavedList(raw: unknown, now: number): GroceryList | null {
   const list = usableList(raw);
@@ -202,7 +228,7 @@ function readSavedList(raw: unknown, now: number): GroceryList | null {
   // they'd keep beating fresh edits until real time caught up) and prune old
   // tombstones (an unpruned list grows until public relays reject its
   // published state).
-  return pruneTombstones(healFutureStamps(list, now + MAX_SKEW_MS), now);
+  return pruneAndRemember(healFutureStamps(list, now + MAX_SKEW_MS), now);
 }
 
 export const useListsStore = create<ListsState>()((set, get, api) => {
@@ -254,10 +280,12 @@ export const useListsStore = create<ListsState>()((set, get, api) => {
         setSyncMeta('clock', String(v)).catch(() => {});
       };
       try {
-        const [persistedClock, saved] = await Promise.all([
+        const [persistedClock, keptDeletions, saved] = await Promise.all([
           getSyncMeta('clock').catch(() => null), // the lists carry stamps of their own
+          getSyncMeta('deletions').catch(() => null),
           loadAllLists(),
         ]);
+        deletions = readDeletions(keptDeletions);
         // Hygiene before anything reads the data, one list at a time.
         const phys = Date.now();
         const { records: healed, changed: hygieneChanged } = readSaved('lists', saved, (raw) =>
@@ -351,6 +379,7 @@ export const useListsStore = create<ListsState>()((set, get, api) => {
 
     deleteList: (id) => {
       set((s) => ({ lists: s.lists.filter((l) => l.id !== id) }));
+      if (deletions.delete(id)) saveDeletions();
       deleteListFromDb(id).catch((err) =>
         console.warn('grocery-list: failed to delete list', err)
       );
@@ -469,7 +498,7 @@ export const useListsStore = create<ListsState>()((set, get, api) => {
       // Prune wherever tombstones are minted — a long-resident app that only
       // ever swipe-deletes must still keep its payload bounded.
       mutate(listId, (l) =>
-        pruneTombstones(
+        pruneAndRemember(
           {
             ...l,
             items: l.items.map((it) =>
@@ -587,7 +616,7 @@ export const useListsStore = create<ListsState>()((set, get, api) => {
       const at = clockNow();
       // Same prune-at-mint rule as removeItems.
       mutate(listId, (l) =>
-        pruneTombstones(
+        pruneAndRemember(
           {
             ...l,
             items: l.items.map((it) =>
@@ -612,7 +641,7 @@ export const useListsStore = create<ListsState>()((set, get, api) => {
       // Prune in the same motion — clearing checked is where tombstones are
       // minted, so it's also where the dead weight is kept bounded between launches.
       mutate(listId, (l) =>
-        pruneTombstones(
+        pruneAndRemember(
           {
             ...l,
             items: l.items.map((it) =>
@@ -707,7 +736,9 @@ export const useListsStore = create<ListsState>()((set, get, api) => {
       // NEXT local edit out-clocks whatever the peer last did — this is what
       // turns "fastest wall clock wins" into "last action in causal order wins".
       observeClock(latestStamp(healed));
-      const merged = mergeList(local, healed);
+      // An old copy must not bring back what was deleted here, however long ago.
+      const known = deletions.get(local.id);
+      const merged = mergeList(known ? withRemembered(local, healed, known) : local, healed);
       // A converged echo (peer answering hello, reconnect force-publish) must
       // not cost a store update + full-list SQLite write + re-render.
       if (JSON.stringify(merged) === JSON.stringify(local)) return;
