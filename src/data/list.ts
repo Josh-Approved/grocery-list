@@ -283,46 +283,49 @@ export function pruneTombstones(list: GroceryList, now: number): GroceryList {
 }
 
 /**
- * Clamp every merge-participating stamp to `cap` (wall time + the clock's max
- * skew). Heals data poisoned by the pre-logical-clock era, where a device with
- * a fast wall clock minted far-future stamps: those stamps otherwise beat
- * every fresh edit until real time catches up — stale copies keep winning
- * merges, checked-off items keep coming back. Returns the same object when
- * nothing changed.
+ * Pass every merge-participating stamp through `move`. Returns the same object
+ * when none of them moved.
  */
-export function healFutureStamps(list: GroceryList, cap: number): GroceryList {
-  const clampTs = (t: number): number => (t > cap ? cap : t);
-  let changed =
-    list.updatedAt > cap || list.nameUpdatedAt > cap || list.createdAt > cap;
+export function moveStamps(list: GroceryList, move: (stamp: number) => number): GroceryList {
+  const moves = (t: number | undefined): boolean => t != null && move(t) !== t;
+  const moved = (t: number | undefined): number | undefined => (t != null ? move(t) : undefined);
+  let changed = moves(list.updatedAt) || moves(list.nameUpdatedAt) || moves(list.createdAt);
   const items = list.items.map((it) => {
     if (
-      it.updatedAt <= cap &&
-      it.addedAt <= cap &&
-      (it.checkedUpdatedAt ?? 0) <= cap &&
-      (it.checkedAt ?? 0) <= cap &&
-      (it.deletedAt ?? 0) <= cap
+      ![it.updatedAt, it.addedAt, it.checkedUpdatedAt, it.checkedAt, it.deletedAt].some(moves)
     ) {
       return it;
     }
     changed = true;
     return {
       ...it,
-      updatedAt: clampTs(it.updatedAt),
-      addedAt: clampTs(it.addedAt),
-      checkedUpdatedAt:
-        it.checkedUpdatedAt != null ? clampTs(it.checkedUpdatedAt) : undefined,
-      checkedAt: it.checkedAt != null ? clampTs(it.checkedAt) : undefined,
-      deletedAt: it.deletedAt != null ? clampTs(it.deletedAt) : undefined,
+      updatedAt: move(it.updatedAt),
+      addedAt: move(it.addedAt),
+      checkedUpdatedAt: moved(it.checkedUpdatedAt),
+      checkedAt: moved(it.checkedAt),
+      deletedAt: moved(it.deletedAt),
     };
   });
   if (!changed) return list;
   return {
     ...list,
-    updatedAt: clampTs(list.updatedAt),
-    nameUpdatedAt: clampTs(list.nameUpdatedAt),
-    createdAt: clampTs(list.createdAt),
+    updatedAt: move(list.updatedAt),
+    nameUpdatedAt: move(list.nameUpdatedAt),
+    createdAt: move(list.createdAt),
     items,
   };
+}
+
+/**
+ * Clamp every merge-participating stamp to `cap`. For a copy that ARRIVES, `cap`
+ * is wall time + the clock's max skew: far-future stamps from a phone with a
+ * fast clock otherwise beat every fresh edit until real time catches up — stale
+ * copies keep winning merges, checked-off items keep coming back. This phone's
+ * OWN saved stamps are not clamped that way: see sync/clockHold.ts. Returns the
+ * same object when nothing changed.
+ */
+export function healFutureStamps(list: GroceryList, cap: number): GroceryList {
+  return moveStamps(list, (stamp) => Math.min(stamp, cap));
 }
 
 /** The newest stamp anywhere in a list. The logical clock is moved past it, so

@@ -45,11 +45,11 @@
  * NOT DEVICE-VERIFIED end-to-end (see transport.ts / crypto.ts headers).
  */
 
-import { useListsStore } from '../store/lists';
+import { listToSend, needsTime, useListsStore } from '../store/lists';
 import { useKitsStore } from '../store/kits';
 import { errorKind } from '../store/safety';
 import type { GroceryList } from '../data/list';
-import { authorSeed, channelId, seal, open } from './crypto';
+import { authorSeed, channelId, newSecret, seal, open } from './crypto';
 import { logEvent, logWarn } from '../feedback/log';
 import { canSyncWith } from './share';
 import { DropBoxTransport } from './transport';
@@ -64,8 +64,14 @@ import {
 
 /** A control message asking peers to re-publish their current state. Encrypted
  *  like everything else; distinguished from a state message by `_sync` (a state
- *  message is a bare GroceryList, which has `shareIdentity` and no `_sync`). */
-const HELLO = JSON.stringify({ _sync: 'hello' });
+ *  message is a bare GroceryList, which has `shareIdentity` and no `_sync`).
+ *
+ *  It also asks the time. The peer answers `{ _sync: 'time', ask, at }`, with
+ *  `ask` repeated so that an old answer sent again counts for nothing. Versions
+ *  up to 1.0.15 ignore the question, and the answer. */
+const hello = (ask: string) => JSON.stringify({ _sync: 'hello', ask });
+/** The longest question answered. Ours are 44 characters. */
+const MAX_ASK_CHARS = 64;
 /** Don't re-announce more than this often per channel (relays may report
  *  several sockets opening near-simultaneously). */
 const HELLO_DEBOUNCE_MS = 3000;
@@ -118,6 +124,8 @@ interface Channel {
   lastSent: string;
   timer: ReturnType<typeof setTimeout> | null;
   lastHelloAt: number;
+  /** The question in our last hello, until it is answered. */
+  asked: string;
 }
 
 const channels = new Map<string, Channel>();
@@ -198,7 +206,7 @@ function ensureChannel(secret: string, deviceSalt: string): Channel {
     authorSeed(secret, deviceSalt)
   );
   // Stryker disable next-line StringLiteral: equivalent mutant, lastSent exists only to be compared against a serialized list payload, which can never equal the sentinel
-  ch = { transport, lastSent: '', timer: null, lastHelloAt: 0 };
+  ch = { transport, lastSent: '', timer: null, lastHelloAt: 0, asked: '' };
   channels.set(secret, ch);
   transport.start();
   return ch;
@@ -231,8 +239,19 @@ function receive(secret: string, ct: string, at?: number): void {
     const sync = (obj as { _sync?: string })._sync;
     if (sync === 'hello') {
       // A newcomer: re-publish both our list state AND our kits so they converge.
+      answerTime(secret, (obj as { ask?: unknown }).ask);
       forcePublish(secret);
       forcePublishKitsOn(secret);
+      if (needsTime()) sendHello(secret);
+      return;
+    }
+    if (sync === 'time') {
+      const { ask, at: theirTime } = obj as { ask?: unknown; at?: unknown };
+      const ch = channels.get(secret);
+      if (!ch || !ch.asked || ask !== ch.asked) return;
+      ch.asked = '';
+      if (typeof theirTime === 'number' && Number.isFinite(theirTime))
+        useListsStore.getState().heardTime(theirTime);
       return;
     }
     if (sync === 'kits') {
@@ -282,7 +301,15 @@ function sendHello(secret: string): void {
   const t = Date.now();
   if (t - ch.lastHelloAt < HELLO_DEBOUNCE_MS) return;
   ch.lastHelloAt = t;
-  ch.transport.publish(seal(secret, HELLO));
+  ch.asked = newSecret();
+  ch.transport.publish(seal(secret, hello(ch.asked)));
+}
+
+/** Tell a peer that asked what time it is here. */
+function answerTime(secret: string, ask: unknown): void {
+  if (typeof ask !== 'string' || ask === '' || ask.length > MAX_ASK_CHARS) return;
+  const answer = JSON.stringify({ _sync: 'time', ask, at: Date.now() });
+  channels.get(secret)?.transport.publish(seal(secret, answer));
 }
 
 /** Send one sealed state copy both ways: live, for a partner on 1.0.10 or
@@ -315,7 +342,7 @@ function forcePublish(secret: string): void {
     clearTimeout(ch.timer);
     ch.timer = null;
   }
-  const payload = JSON.stringify(list);
+  const payload = JSON.stringify(listToSend(list));
   ch.lastSent = payload;
   sendBoth(ch, seal(secret, payload), 'list');
   markSent(secret, Date.now());
@@ -362,7 +389,7 @@ function scheduleKitsPublish(): void {
 
 function publish(secret: string, list: GroceryList): void {
   const ch = ensureChannel(secret, list.id);
-  const payload = JSON.stringify(list);
+  const payload = JSON.stringify(listToSend(list));
   if (payload === ch.lastSent) return; // nothing changed since last send
   // Braced on purpose — see scheduleKitsPublish above.
   // Stryker disable next-line ConditionalExpression: equivalent mutant, clearTimeout(null) is a no-op, so the guard cannot change behaviour

@@ -382,7 +382,7 @@ describe('what this phone sends does not change', () => {
       [STORED_KIND, json(phone.list)],
       [LIVE_KIND, kits],
       [STORED_KIND, kits],
-      [LIVE_KIND, { _sync: 'hello' }],
+      [LIVE_KIND, { _sync: 'hello', ask: expect.any(String) }],
     ]);
     for (const e of events)
       expect(Object.keys(e).sort()).toEqual(['content', 'created_at', 'id', 'kind', 'pubkey', 'sig', 'tags']);

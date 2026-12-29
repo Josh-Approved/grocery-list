@@ -21,6 +21,7 @@ import {
   listDateAfter,
   makeItem,
   makeList,
+  moveStamps,
   pruneTombstones,
   visibleItems,
 } from '../data/list';
@@ -41,8 +42,17 @@ import {
   initClock,
   observe as observeClock,
   peek as clockPeek,
+  lowerClockTo,
   MAX_SKEW_MS,
 } from '../sync/clock';
+import {
+  holdAtStart,
+  LAST_REAL_DATE,
+  lowered,
+  readHold,
+  settleHold,
+  type ClockHold,
+} from '../sync/clockHold';
 import {
   loadAllLists,
   saveList,
@@ -177,6 +187,10 @@ interface ListsState {
   /** Merge an incoming remote copy, matched by shared secret (NOT id —
    *  devices have independent local ids). Conflict-free per merge.ts. */
   mergeRemoteList: (remote: GroceryList) => void;
+  /** A partner's phone was asked the time and gave this answer just now. Shows
+   *  whether our clock is right when our dates run ahead of it, and lowers them
+   *  if so (sync/clockHold.ts). */
+  heardTime: (theirTime: number) => void;
 
   /** Reserved generic sync entry (kept for symmetry with other apps). */
   applySync: (changes: { upserts: GroceryList[]; deletes: string[] }) => void;
@@ -196,6 +210,27 @@ function persist(list: GroceryList): void {
     logError('lists', err, { during: 'persist', items: list.items.length });
     console.warn('grocery-list: failed to persist list', err);
   });
+}
+
+/** Set while this phone's own dates run ahead of its clock and it isn't known
+ *  yet which of the two is wrong (sync/clockHold.ts). */
+let hold: ClockHold | null = null;
+
+function setHold(next: ClockHold | null): void {
+  const changed = next?.cap !== hold?.cap || next?.mark !== hold?.mark;
+  hold = next;
+  if (changed) setSyncMeta('clockHold', next ? JSON.stringify(next) : '').catch(() => {});
+}
+
+/** A list as it goes out to the partner. */
+export function listToSend(list: GroceryList): GroceryList {
+  const h = hold;
+  return h ? moveStamps(list, (stamp) => lowered(stamp, h)) : list;
+}
+
+/** Whether the time on a partner's phone is needed to settle that. */
+export function needsTime(): boolean {
+  return hold !== null;
 }
 
 /** What was deleted here and is no longer marked in the list, by list id. */
@@ -224,11 +259,10 @@ function readSavedList(raw: unknown, now: number): GroceryList | null {
   if (!list.shareIdentity && (raw as GroceryList).shareIdentity !== undefined) {
     logWarn('share', 'a saved sharing key could not work: list kept, sharing removed');
   }
-  // Clamp far-future stamps (poison left by the pre-logical-clock skew era —
-  // they'd keep beating fresh edits until real time caught up) and prune old
-  // tombstones (an unpruned list grows until public relays reject its
-  // published state).
-  return pruneAndRemember(healFutureStamps(list, now + MAX_SKEW_MS), now);
+  // Prune old tombstones (an unpruned list grows until public relays reject its
+  // published state). Dates ahead of the clock are left as they are, because the
+  // clock may be the one that is wrong (sync/clockHold.ts).
+  return pruneAndRemember(healFutureStamps(list, LAST_REAL_DATE), now);
 }
 
 export const useListsStore = create<ListsState>()((set, get, api) => {
@@ -280,8 +314,9 @@ export const useListsStore = create<ListsState>()((set, get, api) => {
         setSyncMeta('clock', String(v)).catch(() => {});
       };
       try {
-        const [persistedClock, keptDeletions, saved] = await Promise.all([
+        const [persistedClock, keptHold, keptDeletions, saved] = await Promise.all([
           getSyncMeta('clock').catch(() => null), // the lists carry stamps of their own
+          getSyncMeta('clockHold').catch(() => null),
           getSyncMeta('deletions').catch(() => null),
           loadAllLists(),
         ]);
@@ -298,7 +333,11 @@ export const useListsStore = create<ListsState>()((set, get, api) => {
         // (which would let stale local state lose to — or beat — a peer wrongly).
         let newest = persistedClock ? Number(persistedClock) || 0 : 0;
         for (const l of healed) newest = Math.max(newest, latestStamp(l));
-        initClock(newest, persistClock);
+        newest = Math.min(newest, LAST_REAL_DATE);
+        hold = readHold(keptHold);
+        setHold(holdAtStart(newest, phys, hold));
+        // Above all of it, so that the next edit is dated after what it changes.
+        initClock(newest, persistClock, Infinity);
 
         // QA capture boots cleared (clearState:true); seed deterministic data so
         // every screen is screenshot-ready without typing live. Compile-time
@@ -315,6 +354,7 @@ export const useListsStore = create<ListsState>()((set, get, api) => {
           shared: lists.filter((l) => !!l.shareIdentity).length,
           healed: hygieneChanged.length,
           repaired: changed.length,
+          datesAhead: hold !== null,
         });
         set({ lists, hydrated: true });
         const dirty = new Set([...hygieneChanged, ...changed].map((l) => l.id));
@@ -746,6 +786,28 @@ export const useListsStore = create<ListsState>()((set, get, api) => {
         lists: s.lists.map((l) => (l.id === local.id ? merged : l)),
       }));
       persist(merged);
+    },
+
+    heardTime: (theirTime) => {
+      const h = hold;
+      if (!h) return;
+      const answer = settleHold(clockPeek(), Date.now(), theirTime);
+      // Either way it is settled until the next start, which looks again.
+      setHold(null);
+      if (answer === 'stand') return;
+      const old = get().lists;
+      const lists = old.map((l) => moveStamps(l, (stamp) => lowered(stamp, h)));
+      lowerClockTo(lowered(clockPeek(), h));
+      set({ lists });
+      lists.forEach((l, i) => {
+        if (l !== old[i]) persist(l);
+      });
+      for (const [id, items] of deletions)
+        deletions.set(
+          id,
+          Object.fromEntries(Object.entries(items).map(([k, at]) => [k, lowered(at, h)]))
+        );
+      if (deletions.size > 0) saveDeletions();
     },
 
     applySync: ({ upserts, deletes }) => {
